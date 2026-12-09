@@ -85,6 +85,15 @@ class MusicAdapterAggregator {
     return adapter.getUpNext(trackId);
   }
 
+  Future<List<Track>> relatedMusic(String id, String artist) async {
+    if (id.startsWith('youtube_music:')) {
+      final related = await getUpNext(id);
+      if (related.any((track) => track.id != id)) return related;
+    }
+    if (artist.trim().isEmpty) return [];
+    return searchTracks(artist, limitPerSource: 12);
+  }
+
   Future<List<Map<String, dynamic>>> getHomeRecommendations() async {
     final adapter = _adapters.firstWhere((a) => a is YouTubeMusicAdapter) as YouTubeMusicAdapter;
     return adapter.getHomeRecommendations();

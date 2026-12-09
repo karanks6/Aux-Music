@@ -1,4 +1,7 @@
 import 'dart:async';
+import '../core/providers/listening_providers.dart';
+import 'auth_service.dart';
+import 'listening_meter.dart';
 import 'package:audio_service/audio_service.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:rxdart/rxdart.dart';
@@ -66,10 +69,25 @@ class AuxAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   // ── Initialization ────────────────────────────────────────────────
 
   bool _isFetchingUpNext = false;
+  late final _meter = ListeningMeter(_ref.read(listeningHistoryProvider));
+  late final ProviderSubscription<MusicTaste> _radioTaste;
+  void checkpointListening() => _meter.flush();
+
+  void _updateListening() {
+    final source = _player.sequenceState?.currentSource?.tag;
+    final active = _player.playing && _player.processingState == ProcessingState.ready;
+    _meter.update(_ref.read(authServiceProvider).currentUser?.uid,
+        active && source is MediaItem ? source : null);
+  }
 
   Future<void> _init() async {
     // Start the local Dart audio proxy to bypass YouTube 403s safely
     await LocalAudioProxy().start();
+    // Radio can extend the queue while Home is closed or playback is backgrounded.
+    _radioTaste = _ref.listen(tasteProvider, (_, __) {});
+    _player.playerStateStream.listen((_) => _updateListening());
+    _player.sequenceStateStream.listen((_) => _updateListening());
+    _ref.listen(authStateProvider, (_, __) => _updateListening());
 
     // Forward player state → audio_service playbackState
     _player.playbackEventStream.map(_transformEvent).listen((state) {
@@ -93,8 +111,13 @@ class AuxAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
             _isFetchingUpNext = true;
             try {
               final currentTrackId = queue.value[index].extras?['trackId'] as String?;
-              if (currentTrackId != null && currentTrackId.startsWith('youtube_music:')) {
-                 final tracks = await _aggregator.getUpNext(currentTrackId);
+              if (currentTrackId != null && !currentTrackId.startsWith('podcast:')) {
+                 final playlist = _playlist;
+                 final candidates = await _aggregator.relatedMusic(
+                   currentTrackId, queue.value[index].artist ?? '',
+                 );
+                 if (playlist != _playlist || _inAuxSession()) return;
+                 final tracks = _radioTaste.read().rank(candidates);
                  if (tracks.isNotEmpty) {
                    // Append tracks to the queue, avoiding duplicates if possible
                    final q = queue.value;
@@ -105,9 +128,7 @@ class AuxAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
                      final currentQ = List<MediaItem>.from(queue.value)..addAll(newMediaItems);
                      queue.add(currentQ);
                      
-                     for (final item in newMediaItems) {
-                       await _playlist.add(_createAudioSource(item));
-                     }
+                     await playlist.addAll(newMediaItems.map(_createAudioSource).toList());
                      print('[AudioHandler] Infinite Radio: Appended ${newTracks.length} tracks to queue');
                    }
                  }
@@ -699,7 +720,9 @@ class AuxAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
       };
 
   Future<void> dispose() async {
+    _radioTaste.close();
     await _player.dispose();
+    await _meter.close();
   }
 }
 
