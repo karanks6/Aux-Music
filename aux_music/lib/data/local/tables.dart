@@ -1,5 +1,19 @@
 import 'package:drift/drift.dart';
 
+/// One counter per account, local calendar day and song.
+class ListeningDays extends Table {
+  TextColumn get userId => text()();
+  TextColumn get day => text()();
+  TextColumn get trackId => text()();
+  TextColumn get title => text()();
+  TextColumn get artist => text()();
+  TextColumn get artwork => text().nullable()();
+  IntColumn get listenedMs => integer()();
+
+  @override
+  Set<Column> get primaryKey => {userId, day, trackId};
+}
+
 /// Schema for tracks that have been liked (added to the library).
 class LikedTracks extends Table {
   // Track ID (e.g., 'audius:1234')

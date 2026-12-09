@@ -3,6 +3,392 @@
 part of 'database.dart';
 
 // ignore_for_file: type=lint
+class $ListeningDaysTable extends ListeningDays
+    with TableInfo<$ListeningDaysTable, ListeningDay> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $ListeningDaysTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _userIdMeta = const VerificationMeta('userId');
+  @override
+  late final GeneratedColumn<String> userId = GeneratedColumn<String>(
+      'user_id', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _dayMeta = const VerificationMeta('day');
+  @override
+  late final GeneratedColumn<String> day = GeneratedColumn<String>(
+      'day', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _trackIdMeta =
+      const VerificationMeta('trackId');
+  @override
+  late final GeneratedColumn<String> trackId = GeneratedColumn<String>(
+      'track_id', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _titleMeta = const VerificationMeta('title');
+  @override
+  late final GeneratedColumn<String> title = GeneratedColumn<String>(
+      'title', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _artistMeta = const VerificationMeta('artist');
+  @override
+  late final GeneratedColumn<String> artist = GeneratedColumn<String>(
+      'artist', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _artworkMeta =
+      const VerificationMeta('artwork');
+  @override
+  late final GeneratedColumn<String> artwork = GeneratedColumn<String>(
+      'artwork', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _listenedMsMeta =
+      const VerificationMeta('listenedMs');
+  @override
+  late final GeneratedColumn<int> listenedMs = GeneratedColumn<int>(
+      'listened_ms', aliasedName, false,
+      type: DriftSqlType.int, requiredDuringInsert: true);
+  @override
+  List<GeneratedColumn> get $columns =>
+      [userId, day, trackId, title, artist, artwork, listenedMs];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'listening_days';
+  @override
+  VerificationContext validateIntegrity(Insertable<ListeningDay> instance,
+      {bool isInserting = false}) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('user_id')) {
+      context.handle(_userIdMeta,
+          userId.isAcceptableOrUnknown(data['user_id']!, _userIdMeta));
+    } else if (isInserting) {
+      context.missing(_userIdMeta);
+    }
+    if (data.containsKey('day')) {
+      context.handle(
+          _dayMeta, day.isAcceptableOrUnknown(data['day']!, _dayMeta));
+    } else if (isInserting) {
+      context.missing(_dayMeta);
+    }
+    if (data.containsKey('track_id')) {
+      context.handle(_trackIdMeta,
+          trackId.isAcceptableOrUnknown(data['track_id']!, _trackIdMeta));
+    } else if (isInserting) {
+      context.missing(_trackIdMeta);
+    }
+    if (data.containsKey('title')) {
+      context.handle(
+          _titleMeta, title.isAcceptableOrUnknown(data['title']!, _titleMeta));
+    } else if (isInserting) {
+      context.missing(_titleMeta);
+    }
+    if (data.containsKey('artist')) {
+      context.handle(_artistMeta,
+          artist.isAcceptableOrUnknown(data['artist']!, _artistMeta));
+    } else if (isInserting) {
+      context.missing(_artistMeta);
+    }
+    if (data.containsKey('artwork')) {
+      context.handle(_artworkMeta,
+          artwork.isAcceptableOrUnknown(data['artwork']!, _artworkMeta));
+    }
+    if (data.containsKey('listened_ms')) {
+      context.handle(
+          _listenedMsMeta,
+          listenedMs.isAcceptableOrUnknown(
+              data['listened_ms']!, _listenedMsMeta));
+    } else if (isInserting) {
+      context.missing(_listenedMsMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {userId, day, trackId};
+  @override
+  ListeningDay map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return ListeningDay(
+      userId: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}user_id'])!,
+      day: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}day'])!,
+      trackId: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}track_id'])!,
+      title: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}title'])!,
+      artist: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}artist'])!,
+      artwork: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}artwork']),
+      listenedMs: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}listened_ms'])!,
+    );
+  }
+
+  @override
+  $ListeningDaysTable createAlias(String alias) {
+    return $ListeningDaysTable(attachedDatabase, alias);
+  }
+}
+
+class ListeningDay extends DataClass implements Insertable<ListeningDay> {
+  final String userId;
+  final String day;
+  final String trackId;
+  final String title;
+  final String artist;
+  final String? artwork;
+  final int listenedMs;
+  const ListeningDay(
+      {required this.userId,
+      required this.day,
+      required this.trackId,
+      required this.title,
+      required this.artist,
+      this.artwork,
+      required this.listenedMs});
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['user_id'] = Variable<String>(userId);
+    map['day'] = Variable<String>(day);
+    map['track_id'] = Variable<String>(trackId);
+    map['title'] = Variable<String>(title);
+    map['artist'] = Variable<String>(artist);
+    if (!nullToAbsent || artwork != null) {
+      map['artwork'] = Variable<String>(artwork);
+    }
+    map['listened_ms'] = Variable<int>(listenedMs);
+    return map;
+  }
+
+  ListeningDaysCompanion toCompanion(bool nullToAbsent) {
+    return ListeningDaysCompanion(
+      userId: Value(userId),
+      day: Value(day),
+      trackId: Value(trackId),
+      title: Value(title),
+      artist: Value(artist),
+      artwork: artwork == null && nullToAbsent
+          ? const Value.absent()
+          : Value(artwork),
+      listenedMs: Value(listenedMs),
+    );
+  }
+
+  factory ListeningDay.fromJson(Map<String, dynamic> json,
+      {ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return ListeningDay(
+      userId: serializer.fromJson<String>(json['userId']),
+      day: serializer.fromJson<String>(json['day']),
+      trackId: serializer.fromJson<String>(json['trackId']),
+      title: serializer.fromJson<String>(json['title']),
+      artist: serializer.fromJson<String>(json['artist']),
+      artwork: serializer.fromJson<String?>(json['artwork']),
+      listenedMs: serializer.fromJson<int>(json['listenedMs']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'userId': serializer.toJson<String>(userId),
+      'day': serializer.toJson<String>(day),
+      'trackId': serializer.toJson<String>(trackId),
+      'title': serializer.toJson<String>(title),
+      'artist': serializer.toJson<String>(artist),
+      'artwork': serializer.toJson<String?>(artwork),
+      'listenedMs': serializer.toJson<int>(listenedMs),
+    };
+  }
+
+  ListeningDay copyWith(
+          {String? userId,
+          String? day,
+          String? trackId,
+          String? title,
+          String? artist,
+          Value<String?> artwork = const Value.absent(),
+          int? listenedMs}) =>
+      ListeningDay(
+        userId: userId ?? this.userId,
+        day: day ?? this.day,
+        trackId: trackId ?? this.trackId,
+        title: title ?? this.title,
+        artist: artist ?? this.artist,
+        artwork: artwork.present ? artwork.value : this.artwork,
+        listenedMs: listenedMs ?? this.listenedMs,
+      );
+  ListeningDay copyWithCompanion(ListeningDaysCompanion data) {
+    return ListeningDay(
+      userId: data.userId.present ? data.userId.value : this.userId,
+      day: data.day.present ? data.day.value : this.day,
+      trackId: data.trackId.present ? data.trackId.value : this.trackId,
+      title: data.title.present ? data.title.value : this.title,
+      artist: data.artist.present ? data.artist.value : this.artist,
+      artwork: data.artwork.present ? data.artwork.value : this.artwork,
+      listenedMs:
+          data.listenedMs.present ? data.listenedMs.value : this.listenedMs,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ListeningDay(')
+          ..write('userId: $userId, ')
+          ..write('day: $day, ')
+          ..write('trackId: $trackId, ')
+          ..write('title: $title, ')
+          ..write('artist: $artist, ')
+          ..write('artwork: $artwork, ')
+          ..write('listenedMs: $listenedMs')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode =>
+      Object.hash(userId, day, trackId, title, artist, artwork, listenedMs);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is ListeningDay &&
+          other.userId == this.userId &&
+          other.day == this.day &&
+          other.trackId == this.trackId &&
+          other.title == this.title &&
+          other.artist == this.artist &&
+          other.artwork == this.artwork &&
+          other.listenedMs == this.listenedMs);
+}
+
+class ListeningDaysCompanion extends UpdateCompanion<ListeningDay> {
+  final Value<String> userId;
+  final Value<String> day;
+  final Value<String> trackId;
+  final Value<String> title;
+  final Value<String> artist;
+  final Value<String?> artwork;
+  final Value<int> listenedMs;
+  final Value<int> rowid;
+  const ListeningDaysCompanion({
+    this.userId = const Value.absent(),
+    this.day = const Value.absent(),
+    this.trackId = const Value.absent(),
+    this.title = const Value.absent(),
+    this.artist = const Value.absent(),
+    this.artwork = const Value.absent(),
+    this.listenedMs = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  ListeningDaysCompanion.insert({
+    required String userId,
+    required String day,
+    required String trackId,
+    required String title,
+    required String artist,
+    this.artwork = const Value.absent(),
+    required int listenedMs,
+    this.rowid = const Value.absent(),
+  })  : userId = Value(userId),
+        day = Value(day),
+        trackId = Value(trackId),
+        title = Value(title),
+        artist = Value(artist),
+        listenedMs = Value(listenedMs);
+  static Insertable<ListeningDay> custom({
+    Expression<String>? userId,
+    Expression<String>? day,
+    Expression<String>? trackId,
+    Expression<String>? title,
+    Expression<String>? artist,
+    Expression<String>? artwork,
+    Expression<int>? listenedMs,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (userId != null) 'user_id': userId,
+      if (day != null) 'day': day,
+      if (trackId != null) 'track_id': trackId,
+      if (title != null) 'title': title,
+      if (artist != null) 'artist': artist,
+      if (artwork != null) 'artwork': artwork,
+      if (listenedMs != null) 'listened_ms': listenedMs,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  ListeningDaysCompanion copyWith(
+      {Value<String>? userId,
+      Value<String>? day,
+      Value<String>? trackId,
+      Value<String>? title,
+      Value<String>? artist,
+      Value<String?>? artwork,
+      Value<int>? listenedMs,
+      Value<int>? rowid}) {
+    return ListeningDaysCompanion(
+      userId: userId ?? this.userId,
+      day: day ?? this.day,
+      trackId: trackId ?? this.trackId,
+      title: title ?? this.title,
+      artist: artist ?? this.artist,
+      artwork: artwork ?? this.artwork,
+      listenedMs: listenedMs ?? this.listenedMs,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (userId.present) {
+      map['user_id'] = Variable<String>(userId.value);
+    }
+    if (day.present) {
+      map['day'] = Variable<String>(day.value);
+    }
+    if (trackId.present) {
+      map['track_id'] = Variable<String>(trackId.value);
+    }
+    if (title.present) {
+      map['title'] = Variable<String>(title.value);
+    }
+    if (artist.present) {
+      map['artist'] = Variable<String>(artist.value);
+    }
+    if (artwork.present) {
+      map['artwork'] = Variable<String>(artwork.value);
+    }
+    if (listenedMs.present) {
+      map['listened_ms'] = Variable<int>(listenedMs.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ListeningDaysCompanion(')
+          ..write('userId: $userId, ')
+          ..write('day: $day, ')
+          ..write('trackId: $trackId, ')
+          ..write('title: $title, ')
+          ..write('artist: $artist, ')
+          ..write('artwork: $artwork, ')
+          ..write('listenedMs: $listenedMs, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 class $LikedTracksTable extends LikedTracks
     with TableInfo<$LikedTracksTable, LikedTrack> {
   @override
@@ -3096,6 +3482,7 @@ class PodcastEpisodesProgressCompanion
 abstract class _$AuxDatabase extends GeneratedDatabase {
   _$AuxDatabase(QueryExecutor e) : super(e);
   $AuxDatabaseManager get managers => $AuxDatabaseManager(this);
+  late final $ListeningDaysTable listeningDays = $ListeningDaysTable(this);
   late final $LikedTracksTable likedTracks = $LikedTracksTable(this);
   late final $PlaylistsTable playlists = $PlaylistsTable(this);
   late final $PlaylistTracksTable playlistTracks = $PlaylistTracksTable(this);
@@ -3111,6 +3498,7 @@ abstract class _$AuxDatabase extends GeneratedDatabase {
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
   @override
   List<DatabaseSchemaEntity> get allSchemaEntities => [
+        listeningDays,
         likedTracks,
         playlists,
         playlistTracks,
@@ -3140,6 +3528,209 @@ abstract class _$AuxDatabase extends GeneratedDatabase {
       );
 }
 
+typedef $$ListeningDaysTableCreateCompanionBuilder = ListeningDaysCompanion
+    Function({
+  required String userId,
+  required String day,
+  required String trackId,
+  required String title,
+  required String artist,
+  Value<String?> artwork,
+  required int listenedMs,
+  Value<int> rowid,
+});
+typedef $$ListeningDaysTableUpdateCompanionBuilder = ListeningDaysCompanion
+    Function({
+  Value<String> userId,
+  Value<String> day,
+  Value<String> trackId,
+  Value<String> title,
+  Value<String> artist,
+  Value<String?> artwork,
+  Value<int> listenedMs,
+  Value<int> rowid,
+});
+
+class $$ListeningDaysTableFilterComposer
+    extends Composer<_$AuxDatabase, $ListeningDaysTable> {
+  $$ListeningDaysTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get userId => $composableBuilder(
+      column: $table.userId, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get day => $composableBuilder(
+      column: $table.day, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get trackId => $composableBuilder(
+      column: $table.trackId, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get title => $composableBuilder(
+      column: $table.title, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get artist => $composableBuilder(
+      column: $table.artist, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get artwork => $composableBuilder(
+      column: $table.artwork, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get listenedMs => $composableBuilder(
+      column: $table.listenedMs, builder: (column) => ColumnFilters(column));
+}
+
+class $$ListeningDaysTableOrderingComposer
+    extends Composer<_$AuxDatabase, $ListeningDaysTable> {
+  $$ListeningDaysTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get userId => $composableBuilder(
+      column: $table.userId, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get day => $composableBuilder(
+      column: $table.day, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get trackId => $composableBuilder(
+      column: $table.trackId, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get title => $composableBuilder(
+      column: $table.title, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get artist => $composableBuilder(
+      column: $table.artist, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get artwork => $composableBuilder(
+      column: $table.artwork, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get listenedMs => $composableBuilder(
+      column: $table.listenedMs, builder: (column) => ColumnOrderings(column));
+}
+
+class $$ListeningDaysTableAnnotationComposer
+    extends Composer<_$AuxDatabase, $ListeningDaysTable> {
+  $$ListeningDaysTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get userId =>
+      $composableBuilder(column: $table.userId, builder: (column) => column);
+
+  GeneratedColumn<String> get day =>
+      $composableBuilder(column: $table.day, builder: (column) => column);
+
+  GeneratedColumn<String> get trackId =>
+      $composableBuilder(column: $table.trackId, builder: (column) => column);
+
+  GeneratedColumn<String> get title =>
+      $composableBuilder(column: $table.title, builder: (column) => column);
+
+  GeneratedColumn<String> get artist =>
+      $composableBuilder(column: $table.artist, builder: (column) => column);
+
+  GeneratedColumn<String> get artwork =>
+      $composableBuilder(column: $table.artwork, builder: (column) => column);
+
+  GeneratedColumn<int> get listenedMs => $composableBuilder(
+      column: $table.listenedMs, builder: (column) => column);
+}
+
+class $$ListeningDaysTableTableManager extends RootTableManager<
+    _$AuxDatabase,
+    $ListeningDaysTable,
+    ListeningDay,
+    $$ListeningDaysTableFilterComposer,
+    $$ListeningDaysTableOrderingComposer,
+    $$ListeningDaysTableAnnotationComposer,
+    $$ListeningDaysTableCreateCompanionBuilder,
+    $$ListeningDaysTableUpdateCompanionBuilder,
+    (
+      ListeningDay,
+      BaseReferences<_$AuxDatabase, $ListeningDaysTable, ListeningDay>
+    ),
+    ListeningDay,
+    PrefetchHooks Function()> {
+  $$ListeningDaysTableTableManager(_$AuxDatabase db, $ListeningDaysTable table)
+      : super(TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$ListeningDaysTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$ListeningDaysTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$ListeningDaysTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback: ({
+            Value<String> userId = const Value.absent(),
+            Value<String> day = const Value.absent(),
+            Value<String> trackId = const Value.absent(),
+            Value<String> title = const Value.absent(),
+            Value<String> artist = const Value.absent(),
+            Value<String?> artwork = const Value.absent(),
+            Value<int> listenedMs = const Value.absent(),
+            Value<int> rowid = const Value.absent(),
+          }) =>
+              ListeningDaysCompanion(
+            userId: userId,
+            day: day,
+            trackId: trackId,
+            title: title,
+            artist: artist,
+            artwork: artwork,
+            listenedMs: listenedMs,
+            rowid: rowid,
+          ),
+          createCompanionCallback: ({
+            required String userId,
+            required String day,
+            required String trackId,
+            required String title,
+            required String artist,
+            Value<String?> artwork = const Value.absent(),
+            required int listenedMs,
+            Value<int> rowid = const Value.absent(),
+          }) =>
+              ListeningDaysCompanion.insert(
+            userId: userId,
+            day: day,
+            trackId: trackId,
+            title: title,
+            artist: artist,
+            artwork: artwork,
+            listenedMs: listenedMs,
+            rowid: rowid,
+          ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ));
+}
+
+typedef $$ListeningDaysTableProcessedTableManager = ProcessedTableManager<
+    _$AuxDatabase,
+    $ListeningDaysTable,
+    ListeningDay,
+    $$ListeningDaysTableFilterComposer,
+    $$ListeningDaysTableOrderingComposer,
+    $$ListeningDaysTableAnnotationComposer,
+    $$ListeningDaysTableCreateCompanionBuilder,
+    $$ListeningDaysTableUpdateCompanionBuilder,
+    (
+      ListeningDay,
+      BaseReferences<_$AuxDatabase, $ListeningDaysTable, ListeningDay>
+    ),
+    ListeningDay,
+    PrefetchHooks Function()>;
 typedef $$LikedTracksTableCreateCompanionBuilder = LikedTracksCompanion
     Function({
   required String id,
@@ -5065,6 +5656,8 @@ typedef $$PodcastEpisodesProgressTableProcessedTableManager
 class $AuxDatabaseManager {
   final _$AuxDatabase _db;
   $AuxDatabaseManager(this._db);
+  $$ListeningDaysTableTableManager get listeningDays =>
+      $$ListeningDaysTableTableManager(_db, _db.listeningDays);
   $$LikedTracksTableTableManager get likedTracks =>
       $$LikedTracksTableTableManager(_db, _db.likedTracks);
   $$PlaylistsTableTableManager get playlists =>

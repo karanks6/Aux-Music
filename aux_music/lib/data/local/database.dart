@@ -10,6 +10,7 @@ import 'tables.dart';
 part 'database.g.dart';
 
 @DriftDatabase(tables: [
+  ListeningDays,
   LikedTracks, 
   Playlists, 
   PlaylistTracks, 
@@ -20,9 +21,10 @@ part 'database.g.dart';
 ])
 class AuxDatabase extends _$AuxDatabase {
   AuxDatabase() : super(_openConnection());
+  AuxDatabase.forTesting(QueryExecutor executor) : super(executor);
 
   @override
-  int get schemaVersion => 2;
+  int get schemaVersion => 3;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -30,6 +32,7 @@ class AuxDatabase extends _$AuxDatabase {
           await m.createAll();
         },
         onUpgrade: (Migrator m, int from, int to) async {
+          if (from < 3) await m.createTable(listeningDays);
           if (from < 2) {
             await m.addColumn(downloadedFiles, downloadedFiles.title);
             await m.addColumn(downloadedFiles, downloadedFiles.artistName);
