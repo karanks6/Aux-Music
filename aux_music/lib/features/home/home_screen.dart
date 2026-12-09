@@ -8,6 +8,7 @@ import '../../core/playback/playback_providers.dart';
 import '../../data/models/track.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/router/app_router.dart';
+import '../../core/providers/listening_providers.dart';
 
 // ── Dynamic Recommendations Provider ──────────────────────────────────────
 
@@ -16,19 +17,34 @@ final _homeRecommendationsProvider = FutureProvider<List<Map<String, dynamic>>>(
   return aggregator.getHomeRecommendations();
 });
 
+final _relatedProvider = FutureProvider.autoDispose
+    .family<List<Track>, ({String id, String artist})>((ref, seed) async {
+  return ref.read(aggregatorProvider).relatedMusic(seed.id, seed.artist);
+});
+
 class HomeScreen extends ConsumerWidget {
   const HomeScreen({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final recommendationsAsync = ref.watch(_homeRecommendationsProvider);
+    final taste = ref.watch(tasteProvider);
+    final seeds = taste.discoverySeeds;
+    final related = taste.discoveryMix([
+      for (final seed in seeds)
+        ref.watch(_relatedProvider(seed)).valueOrNull ?? <Track>[],
+    ], seeds.map((s) => s.id).toSet());
 
     return Scaffold(
       body: RefreshIndicator(
         color: AuxColors.ember,
         backgroundColor: context.colors.inkRaised,
         onRefresh: () async {
+          for (final seed in seeds) {
+            ref.invalidate(_relatedProvider(seed));
+          }
           ref.invalidate(_homeRecommendationsProvider);
+          await ref.read(_homeRecommendationsProvider.future);
         },
         child: CustomScrollView(
           slivers: [
@@ -48,6 +64,14 @@ class HomeScreen extends ConsumerWidget {
                 ),
               ),
               actions: [
+                IconButton(
+                  icon: const Icon(Icons.bar_chart_rounded, color: AuxColors.ember),
+                  tooltip: 'Listening analytics',
+                  onPressed: () {
+                    ref.read(audioHandlerProvider).checkpointListening();
+                    context.push(AppRoutes.analytics);
+                  },
+                ),
                 Padding(
                   padding: const EdgeInsets.only(right: AuxSpacing.sm),
                   child: IconButton(
@@ -62,6 +86,8 @@ class HomeScreen extends ConsumerWidget {
 
             // ── Dynamic Shelves ────────────────────────────────────
             
+            if (related.isNotEmpty)
+              SliverToBoxAdapter(child: _buildCategorySection(context, 'Made for you', related)),
             recommendationsAsync.when(
               loading: () => SliverList(
                 delegate: SliverChildBuilderDelegate(
@@ -101,7 +127,7 @@ class HomeScreen extends ConsumerWidget {
                       final shelf = shelves[index];
                       final title = shelf['title'] as String;
                       final tracks = shelf['tracks'] as List<Track>;
-                      return _buildCategorySection(context, title, tracks);
+                      return _buildCategorySection(context, title, taste.rank(tracks));
                     },
                     childCount: shelves.length,
                   ),
