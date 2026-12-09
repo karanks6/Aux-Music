@@ -19,6 +19,7 @@ import '../../features/auth/login_screen.dart';
 import '../../features/auth/signup_screen.dart';
 import '../../features/auth/verify_email_screen.dart';
 import '../../features/profile/profile_screen.dart';
+import '../../features/analytics/analytics_screen.dart';
 import '../../data/models/podcast.dart';
 import '../../services/auth_service.dart';
 import '../../core/theme/app_colors.dart';
@@ -39,6 +40,7 @@ abstract final class AppRoutes {
   static const playlist = '/playlist/:id';
   static const String podcastDetail = '/podcast/:id';
   static const String profile = '/profile';
+  static const analytics = '/analytics';
   static const socialSession = '/social/session/:code';
   static const passTheAux = '/pass-the-aux';
   static const login = '/login';
@@ -210,6 +212,11 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           },
           transitionDuration: const Duration(milliseconds: 300),
         ),
+      ),
+      GoRoute(
+        path: AppRoutes.analytics,
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (_, __) => const AnalyticsScreen(),
       ),
       GoRoute(
         path: AppRoutes.profile,
