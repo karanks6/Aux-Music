@@ -202,7 +202,7 @@ module.exports = {
         },
         {
           title: 'Lofi',
-          queries: ['Top Lofi', 'Bollywood lofi', 'lofi hip hop', 'lofi chill']
+          queries: ['Top Lofi', 'Bollywood lofi', 'Hindi lofi', 'English lofi', 'lofi chill']
         },
         {
           title: 'English Hip-Hop',
