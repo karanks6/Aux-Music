@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/theme/app_colors.dart';
@@ -14,6 +15,10 @@ import '../../core/providers/listening_providers.dart';
 
 final _homeRecommendationsProvider = FutureProvider<List<Map<String, dynamic>>>((ref) async {
   final aggregator = ref.read(aggregatorProvider);
+  final now = DateTime.now();
+  final tomorrow = DateTime(now.year, now.month, now.day + 1);
+  final rollover = Timer(tomorrow.difference(now), ref.invalidateSelf);
+  ref.onDispose(rollover.cancel);
   return aggregator.getHomeRecommendations();
 });
 
@@ -127,7 +132,7 @@ class HomeScreen extends ConsumerWidget {
                       final shelf = shelves[index];
                       final title = shelf['title'] as String;
                       final tracks = shelf['tracks'] as List<Track>;
-                      return _buildCategorySection(context, title, taste.rank(tracks));
+                      return _buildCategorySection(context, title, taste.rankShelf(title, tracks));
                     },
                     childCount: shelves.length,
                   ),
