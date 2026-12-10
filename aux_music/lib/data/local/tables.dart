@@ -9,6 +9,7 @@ class ListeningDays extends Table {
   TextColumn get artist => text()();
   TextColumn get artwork => text().nullable()();
   IntColumn get listenedMs => integer()();
+  IntColumn get plays => integer().withDefault(const Constant(0))();
 
   @override
   Set<Column> get primaryKey => {userId, day, trackId};
