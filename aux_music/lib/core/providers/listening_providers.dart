@@ -48,8 +48,17 @@ class MusicTaste {
   final _artists = <String, double>{};
   final _tracks = <String, double>{};
   final _trackArtists = <String, String>{};
+  final _creditedArtists = <String, double>{};
+
+  // YouTube Music joins the separate artist credits with a comma and space.
+  Set<String> _credits(String artists) => artists.toLowerCase()
+      .split(', ').map((name) => name.trim())
+      .where((name) => name.isNotEmpty && name != 'unknown artist').toSet();
 
   void _add(String id, String artist, double weight) {
+    for (final credit in _credits(artist)) {
+      _creditedArtists.update(credit, (w) => w + weight, ifAbsent: () => weight);
+    }
     _trackArtists[id] = artist;
     _tracks.update(id, (v) => v + weight, ifAbsent: () => weight);
     _artists.update(artist.trim().toLowerCase(), (v) => v + weight,
@@ -81,6 +90,47 @@ class MusicTaste {
       }
     }
     return rank(candidates).take(25).toList();
+  }
+
+  List<Track> rankShelf(String title, Iterable<Track> candidates) {
+    final ids = <String>{};
+    final pool = candidates.where((t) => ids.add(t.id)).toList();
+    if (_tracks.isEmpty) return pool.take(25).toList();
+    final chart = title == 'Global Hits' || title == 'Trending Today';
+    final scores = <String, double>{};
+    final credits = <String, Set<String>>{};
+    final discoveries = <String>{};
+    for (final (index, track) in pool.indexed) {
+      final artists = credits[track.id] = _credits(track.artistName);
+      final affinity = artists.fold(0.0, (best, a) => math.max(best, _creditedArtists[a] ?? 0));
+      final trackWeight = _tracks[track.id] ?? 0;
+      if (affinity == 0 && trackWeight == 0) discoveries.add(track.id);
+      scores[track.id] = 2 / (1 + index / 10) +
+          math.min(2.0, math.log(1 + affinity)) +
+          .25 * math.min(2.0, math.log(1 + trackWeight));
+    }
+
+    final result = <Track>[];
+    var previousArtists = <String>{};
+    // Charts retain source rank bands. Genre shelves can draw from the full
+    // themed playlist, including songs beyond its first screen.
+    final bandSize = chart ? 5 : math.max(1, pool.length);
+    for (var start = 0; start < pool.length && result.length < 25; start += bandSize) {
+      final remaining = pool.sublist(start, math.min(start + bandSize, pool.length));
+      while (remaining.isNotEmpty && result.length < 25) {
+        final discoverySlot = !chart && result.length % 4 == 3;
+        double score(Track track) {
+          final repeat = credits[track.id]!.any(previousArtists.contains);
+          return scores[track.id]! - (repeat ? 2 : 0) +
+              (discoverySlot && discoveries.contains(track.id) ? 5 : 0);
+        }
+        final next = remaining.reduce((a, b) => score(a) >= score(b) ? a : b);
+        remaining.remove(next);
+        result.add(next);
+        previousArtists = credits[next.id]!;
+      }
+    }
+    return result;
   }
 
   List<Track> rank(Iterable<Track> candidates) {
