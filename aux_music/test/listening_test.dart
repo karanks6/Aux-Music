@@ -52,6 +52,35 @@ void main() {
     ], {t1.id}).map((t) => t.id), unorderedEquals([anotherLuna.id, discovery.id]));
   });
 
+  test('genre shelves balance preferred artists, collaborators and discovery', () {
+    final pool = List.generate(32, (i) => t1.copyWith(
+      id: 'youtube_music:genre$i',
+      artistName: i < 24 ? 'New artist $i' : 'Guest $i, Luna',
+    ));
+    final taste = MusicTaste([], [t1], now);
+    for (final title in ['Bollywood Hits', 'Desi Hip-Hop', 'Lofi',
+      'English Hip-Hop', 'Indie', 'Acoustic', 'Punjabi Hits']) {
+      final ranked = taste.rankShelf(title, [...pool, pool.first]);
+      expect(ranked.map((t) => t.id).toSet().length, 25);
+      expect(ranked.take(3).any((t) => t.artistName.contains('Luna')), isTrue);
+      expect(ranked[3].artistName, startsWith('New artist'));
+      expect(MusicTaste([], [], now).rankShelf(title, pool), pool.take(25).toList());
+    }
+  });
+
+  test('chart shelves personalize within the source top five at each depth', () {
+    final pool = List.generate(15, (i) => t2.copyWith(
+      id: 'youtube_music:chart$i', artistName: i % 5 == 4 ? 'Luna' : 'Artist $i',
+    ));
+    for (final title in ['Global Hits', 'Trending Today']) {
+      final ranked = MusicTaste([], [t1], now).rankShelf(title, pool);
+      expect(ranked.first, pool[4]);
+      for (int i = 0; i < pool.length; i += 5) {
+        expect(ranked.skip(i).take(5), unorderedEquals(pool.skip(i).take(5)));
+      }
+    }
+  });
+
   test('daily counters accumulate, split at midnight and stay account scoped',
       () async {
     if (Platform.isWindows) {
