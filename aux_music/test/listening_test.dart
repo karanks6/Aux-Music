@@ -6,6 +6,8 @@ import 'package:aux_music/data/local/database.dart';
 import 'package:aux_music/data/models/track.dart';
 import 'package:aux_music/data/repositories/listening_history.dart';
 import 'package:aux_music/features/analytics/analytics_screen.dart';
+import 'package:aux_music/services/listening_meter.dart';
+import 'package:audio_service/audio_service.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -13,6 +15,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/open.dart';
 
 void main() {
+  setUpAll(() {
+    if (Platform.isWindows) {
+      open.overrideFor(
+          OperatingSystem.windows, () => DynamicLibrary.open('winsqlite3.dll'));
+    }
+  });
   final now = DateTime(2026, 12, 8);
   const t1 = Track(
       id: 'youtube_music:a',
@@ -30,6 +38,7 @@ void main() {
       trackId: t1.id,
       title: t1.title,
       artist: t1.artistName,
+      plays: 1,
       listenedMs: 3600000);
 
   test(
@@ -83,10 +92,6 @@ void main() {
 
   test('daily counters accumulate, split at midnight and stay account scoped',
       () async {
-    if (Platform.isWindows) {
-      open.overrideFor(
-          OperatingSystem.windows, () => DynamicLibrary.open('winsqlite3.dll'));
-    }
     final db = AuxDatabase.forTesting(NativeDatabase.memory());
     addTearDown(db.close);
     final history = ListeningHistory(db);
@@ -97,7 +102,7 @@ void main() {
         t1.artistName,
         null,
         start,
-        Duration(milliseconds: ms));
+        Duration(milliseconds: ms), startedPlay: true);
     await record('u', now.subtract(const Duration(seconds: 1)), 3000);
     await Future.wait([
       record('u', now, 500),
@@ -107,8 +112,63 @@ void main() {
     final rows = await history.watch('u').first;
     expect(rows, hasLength(2));
     expect(ListeningRecap(rows).total, 4000);
+    expect(ListeningRecap(rows).totalPlays, 3);
+    expect((await history.watch('u', since: now).first).single.plays, 2);
     expect(
         (await history.watch('u', since: now).first).single.listenedMs, 3000);
+  });
+
+  test('rankings and weekday totals count starts regardless of song length', () {
+    final short = day.copyWith(trackId: 'short', title: 'Short', artist: 'Sol, Echo', plays: 3, listenedMs: 2000);
+    final another = day.copyWith(trackId: 'another', artist: 'Sol', plays: 2, listenedMs: 3000);
+    final legacy = day.copyWith(trackId: 'legacy', plays: 0, listenedMs: 9000000);
+    final recap = ListeningRecap([day, short, another, legacy]);
+    expect(recap.rankedSongs, ['short', 'another', day.trackId]);
+    expect(recap.topArtist, 'sol');
+    expect(recap.artists['sol'], 5);
+    expect(recap.artists['echo'], 3);
+    expect(recap.weekdays[now.weekday - 1], 6);
+    expect(recap.totalPlays, 6);
+    expect(recap.total, 12605000);
+  });
+
+  test('count starts and replays once, across pauses and checkpoints', () async {
+    final db = AuxDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    final history = ListeningHistory(db);
+    final meter = ListeningMeter(history);
+    const song = MediaItem(id: 'a', title: 'Song');
+    final entry = Object();
+    void update({bool active = true, bool replay = false}) =>
+        meter.update('u', song, source: entry, active: active, replay: replay);
+    update(active: false);
+    update();
+    update();
+    meter.flush();
+    update(active: false);
+    update();
+    update(replay: true);
+    meter.update('u', song, source: Object());
+    meter.update('u', const MediaItem(id: 'podcast:b', title: 'Episode'));
+    await meter.close();
+    expect((await history.watch('u').first).single.plays, 3);
+  });
+
+  test('v3 migration preserves duration and starts counting at zero', () async {
+    final db = AuxDatabase.forTesting(NativeDatabase.memory(setup: (raw) {
+      raw.execute('CREATE TABLE listening_days (user_id TEXT, day TEXT, track_id TEXT, title TEXT, artist TEXT, artwork TEXT, listened_ms INTEGER, PRIMARY KEY(user_id, day, track_id))');
+      raw.execute("INSERT INTO listening_days VALUES ('u', '2026-12-08', 'a', 'Song', 'Artist', NULL, 120000)");
+      raw.execute('PRAGMA user_version = 3');
+    }));
+    addTearDown(db.close);
+    final history = ListeningHistory(db);
+    final old = ListeningRecap(await history.watch('u').first);
+    expect(old.total, 120000);
+    expect(old.rankedSongs, isEmpty);
+    await history.record('u', 'a', 'Song', 'Artist', null, now, Duration.zero, startedPlay: true);
+    final current = (await history.watch('u').first).single;
+    expect(current.listenedMs, 120000);
+    expect(current.plays, 1);
   });
 
   testWidgets('recap switches favorites and period, handles empty history',
@@ -127,7 +187,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Wed'));
     await tester.pumpAndSettle();
-    expect(find.text('Wednesday  ·  0 sec'), findsOneWidget);
+    expect(find.text('Wednesday  ·  0 plays'), findsOneWidget);
     await tester.drag(find.byType(ListView), const Offset(0, 600));
     await tester.pumpAndSettle();
     await tester.tap(find.text('7 days'));
