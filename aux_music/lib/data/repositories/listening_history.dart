@@ -17,15 +17,18 @@ class ListeningHistory {
   }
 
   Future<void> record(String user, String track, String title, String artist,
-      String? art, DateTime start, Duration elapsed) async {
+      String? art, DateTime start, Duration elapsed,
+      {bool startedPlay = false}) async {
+    if (elapsed == Duration.zero && !startedPlay) return;
     start = DateTime.fromMillisecondsSinceEpoch(start.millisecondsSinceEpoch);
     final end = start.add(elapsed);
     await db.transaction(() async {
       var cursor = start;
-      while (cursor.isBefore(end)) {
+      do {
         final midnight = DateTime(cursor.year, cursor.month, cursor.day + 1);
         final until = end.isBefore(midnight) ? end : midnight;
         final ms = until.difference(cursor).inMilliseconds;
+        final plays = startedPlay && cursor == start ? 1 : 0;
         await db.into(db.listeningDays).insert(
               ListeningDay(
                   userId: user,
@@ -34,13 +37,15 @@ class ListeningHistory {
                   title: title,
                   artist: artist,
                   artwork: art,
+                  plays: plays,
                   listenedMs: ms),
               onConflict: DoUpdate((old) => ListeningDaysCompanion.custom(
                     listenedMs: old.listenedMs + Constant(ms),
+                    plays: old.plays + Constant(plays),
                   )),
             );
         cursor = until;
-      }
+      } while (cursor.isBefore(end));
     });
   }
 }
