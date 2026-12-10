@@ -24,7 +24,7 @@ class AuxDatabase extends _$AuxDatabase {
   AuxDatabase.forTesting(QueryExecutor executor) : super(executor);
 
   @override
-  int get schemaVersion => 3;
+  int get schemaVersion => 4;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -33,6 +33,7 @@ class AuxDatabase extends _$AuxDatabase {
         },
         onUpgrade: (Migrator m, int from, int to) async {
           if (from < 3) await m.createTable(listeningDays);
+          if (from == 3) await m.addColumn(listeningDays, listeningDays.plays);
           if (from < 2) {
             await m.addColumn(downloadedFiles, downloadedFiles.title);
             await m.addColumn(downloadedFiles, downloadedFiles.artistName);
