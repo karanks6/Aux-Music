@@ -43,6 +43,11 @@ function parseTrack(song) {
       if (song.artists[0].channel_id) {
         artistId = `youtube_music_artist:${song.artists[0].channel_id}`;
       }
+    } else if (song.authors?.length) {
+      artistName = song.authors.map(a => a.name).join(', ');
+      if (song.authors[0].channel_id) {
+        artistId = `youtube_music_artist:${song.authors[0].channel_id}`;
+      }
     } else if (song.author) {
       artistName = typeof song.author === 'string' ? song.author : (song.author.name || 'Unknown Artist');
     }
@@ -158,95 +163,64 @@ module.exports = {
   },
 
   async getHomeRecommendations() {
-    try {
-      const yt = await getInnertube();
+    const yt = await getInnertube();
+    const categories = [
+      { title: 'Bollywood Hits', playlist: 'Bollywood Hitlist', theme: /bollywood|hindi film/i, fallback: 'popular Bollywood film songs' },
+      { title: 'Global Hits', chartId: 'PL4fGSI1pDJn5kI81J1fYWK5eZRl1zJ5kM', fallback: 'global chart hits this week' },
+      { title: 'Desi Hip-Hop', playlist: 'Desi Hip Hop hits', theme: /desi hip.?hop|indian hip.?hop|desi rap/i, fallback: 'desi hip hop songs' },
+      { title: 'Lofi', playlist: 'Lofi beats', theme: /lo.?fi/i, fallback: 'lofi chill beats' },
+      { title: 'English Hip-Hop', playlist: 'On Everything hip hop', theme: /on everything|english hip.?hop|us hip.?hop/i, fallback: 'English rap hip hop hits' },
+      { title: 'Indie', playlist: 'Indie songs', theme: /indie|independent/i, fallback: 'indie pop and indie rock songs' },
+      { title: 'Trending Today', chartId: 'PL4fGSI1pDJn6t3TXLGiiJdD-sZbrG3tG0', fallback: 'viral songs trending today' },
+      { title: 'Acoustic', playlist: 'Acoustic hits', theme: /acoustic|unplugged/i, fallback: 'acoustic unplugged songs' },
+      { title: 'Punjabi Hits', playlist: 'Punjabi Hitlist', theme: /punjabi|panjabi/i, fallback: 'latest Punjabi hit songs' },
+    ];
 
-      const categories = [
-        {
-          title: 'Bollywood Hits',
-          queries: ['New bollywood hits', 'new bollywood songs', 'top bollywood', 'trending bollywood', 'bollywood romantic']
-        },
-        {
-          title: 'Global Hits',
-          queries: ['Latest Top Global hits', 'top international songs', 'billboard hot 100', 'viral global hits']
-        },
-        {
-          title: 'Desi Hip-Hop',
-          queries: ['Emiway bantai', 'Emiway', 'Karma', 'Young Stunners', 'Divine', 'Kr$na', 'Talha anjum', 'King', 'Raftaar', 'Yo Yo Honey singh', 'Seedhe maut', 'MC Stan', 'Faris Shafi', 'top desi hip hop']
-        },
-        {
-          title: 'Lofi',
-          queries: ['Top Lofi', 'Bollywood lofi', 'lofi hip hop', 'lofi chill']
-        },
-        {
-          title: 'English Hip-Hop',
-          queries: ['NF', 'Drake', 'Khalid', 'J Cole', 'Eminem', 'Logic', 'G-Eazy', 'Travis scott', 'Kanye West', 'The Weeknd', 'Dax', 'Lil Nas X', '21 Savage']
-        },
-        {
-          title: 'Indie',
-          queries: ['indian indie music', 'indie pop', 'best indie songs', 'indie acoustic']
-        },
-        {
-          title: 'Trending Today',
-          queries: ['trending music today', 'viral hits', 'top songs right now']
-        },
-        {
-          title: 'Acoustic',
-          queries: ['acoustic covers', 'best acoustic songs', 'chill acoustic', 'unplugged versions']
-        },
-        {
-          title: 'Punjabi Hits',
-          queries: ['latest punjabi songs', 'punjabi hits', 'top punjabi music', 'punjabi party songs']
-        }
-      ];
+    async function playlistId(category) {
+      if (category.chartId) return category.chartId;
+      const results = await yt.music.search(category.playlist, { type: 'playlist' });
+      const matches = (results.contents || []).flatMap(shelf => shelf.contents || []).filter(item =>
+        item.item_type === 'playlist' && item.id && category.theme.test(item.title));
+      return (matches.find(item => /^(VL)?RDCLAK/.test(item.id)) || matches[0])?.id;
+    }
 
-      // Fetch categories sequentially to avoid rate limits and timeouts
-      const fetchedShelves = [];
-      for (const [index, cat] of categories.entries()) {
-        // Shuffle the queries so it's random, but we can iterate through all of them as fallbacks
-        const shuffledQueries = [...cat.queries].sort(() => 0.5 - Math.random());
-        let categoryTracks = [];
-        
-        for (const query of shuffledQueries) {
-          try {
-            const results = await yt.music.search(query, { type: 'song' });
-            let tracks = getTracksFromResult(results).map(parseTrack).filter(Boolean);
-            
-            if (tracks.length >= 5) {
-              // We got a good amount of tracks, use this query
-              // Shuffle tracks and pick top 25
-              categoryTracks = tracks.sort(() => 0.5 - Math.random()).slice(0, 25);
-              break; // Stop trying other queries for this category
-            }
-          } catch (e) {
-            console.error(`Failed to fetch query "${query}" for category ${cat.title}:`, e.message);
+    async function fetchCategory(category) {
+      let tracks = [];
+      try {
+        const id = await playlistId(category);
+        if (id) {
+          const page = await yt.music.getPlaylist(id);
+          tracks = page.items.slice(0, 75).map(parseTrack).filter(Boolean);
+          const artists = new Set(tracks.map(track => track.artistName));
+          if (tracks.length && (category.chartId || artists.size >= 5)) {
+            return { title: category.title, tracks };
           }
         }
-        
-        if (categoryTracks.length > 0) {
-          fetchedShelves.push({
-            title: cat.title,
-            tracks: categoryTracks,
-            _order: index // Retain fixed order
-          });
-        } else {
-          console.error(`All queries failed for category ${cat.title}`);
-        }
+      } catch (error) {
+        console.warn('[YouTube Music] Playlist lookup failed for', category.title, error.message);
       }
-
-      // Filter nulls, sort by original order so categories don't shuffle, and clean up
-      return fetchedShelves
-        .filter(Boolean)
-        .sort((a, b) => a._order - b._order)
-        .map(shelf => {
-          delete shelf._order;
-          return shelf;
-        });
-
-    } catch (e) {
-      console.error('[YouTube Music] getHomeRecommendations error:', e.message);
-      return [];
+      try {
+        const result = await yt.music.search(category.fallback, { type: 'song' });
+        const songs = getTracksFromResult(result).slice(0, 75).map(parseTrack).filter(Boolean);
+        // Spread a narrow playlist across the other relevant search results.
+        const blended = [];
+        for (let i = 0; i < Math.max(tracks.length, songs.length); i++) {
+          if (tracks[i]) blended.push(tracks[i]);
+          if (songs[i]) blended.push(songs[i]);
+        }
+        tracks = blended;
+      } catch (error) {
+        console.warn('[YouTube Music] Song lookup failed for', category.title, error.message);
+      }
+      return { title: category.title, tracks };
     }
+
+    // Keep requests bounded on mobile and preserve Home's category order.
+    const shelves = [];
+    for (let i = 0; i < categories.length; i += 2) {
+      shelves.push(...await Promise.all(categories.slice(i, i + 2).map(fetchCategory)));
+    }
+    return shelves.filter(shelf => shelf.tracks.length);
   },
 
   async getAlbumTracks(albumId) {
