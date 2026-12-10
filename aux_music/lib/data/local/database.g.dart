@@ -47,9 +47,16 @@ class $ListeningDaysTable extends ListeningDays
   late final GeneratedColumn<int> listenedMs = GeneratedColumn<int>(
       'listened_ms', aliasedName, false,
       type: DriftSqlType.int, requiredDuringInsert: true);
+  static const VerificationMeta _playsMeta = const VerificationMeta('plays');
+  @override
+  late final GeneratedColumn<int> plays = GeneratedColumn<int>(
+      'plays', aliasedName, false,
+      type: DriftSqlType.int,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(0));
   @override
   List<GeneratedColumn> get $columns =>
-      [userId, day, trackId, title, artist, artwork, listenedMs];
+      [userId, day, trackId, title, artist, artwork, listenedMs, plays];
   @override
   String get aliasedName => _alias ?? actualTableName;
   @override
@@ -102,6 +109,10 @@ class $ListeningDaysTable extends ListeningDays
     } else if (isInserting) {
       context.missing(_listenedMsMeta);
     }
+    if (data.containsKey('plays')) {
+      context.handle(
+          _playsMeta, plays.isAcceptableOrUnknown(data['plays']!, _playsMeta));
+    }
     return context;
   }
 
@@ -125,6 +136,8 @@ class $ListeningDaysTable extends ListeningDays
           .read(DriftSqlType.string, data['${effectivePrefix}artwork']),
       listenedMs: attachedDatabase.typeMapping
           .read(DriftSqlType.int, data['${effectivePrefix}listened_ms'])!,
+      plays: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}plays'])!,
     );
   }
 
@@ -142,6 +155,7 @@ class ListeningDay extends DataClass implements Insertable<ListeningDay> {
   final String artist;
   final String? artwork;
   final int listenedMs;
+  final int plays;
   const ListeningDay(
       {required this.userId,
       required this.day,
@@ -149,7 +163,8 @@ class ListeningDay extends DataClass implements Insertable<ListeningDay> {
       required this.title,
       required this.artist,
       this.artwork,
-      required this.listenedMs});
+      required this.listenedMs,
+      required this.plays});
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
@@ -162,6 +177,7 @@ class ListeningDay extends DataClass implements Insertable<ListeningDay> {
       map['artwork'] = Variable<String>(artwork);
     }
     map['listened_ms'] = Variable<int>(listenedMs);
+    map['plays'] = Variable<int>(plays);
     return map;
   }
 
@@ -176,6 +192,7 @@ class ListeningDay extends DataClass implements Insertable<ListeningDay> {
           ? const Value.absent()
           : Value(artwork),
       listenedMs: Value(listenedMs),
+      plays: Value(plays),
     );
   }
 
@@ -190,6 +207,7 @@ class ListeningDay extends DataClass implements Insertable<ListeningDay> {
       artist: serializer.fromJson<String>(json['artist']),
       artwork: serializer.fromJson<String?>(json['artwork']),
       listenedMs: serializer.fromJson<int>(json['listenedMs']),
+      plays: serializer.fromJson<int>(json['plays']),
     );
   }
   @override
@@ -203,6 +221,7 @@ class ListeningDay extends DataClass implements Insertable<ListeningDay> {
       'artist': serializer.toJson<String>(artist),
       'artwork': serializer.toJson<String?>(artwork),
       'listenedMs': serializer.toJson<int>(listenedMs),
+      'plays': serializer.toJson<int>(plays),
     };
   }
 
@@ -213,7 +232,8 @@ class ListeningDay extends DataClass implements Insertable<ListeningDay> {
           String? title,
           String? artist,
           Value<String?> artwork = const Value.absent(),
-          int? listenedMs}) =>
+          int? listenedMs,
+          int? plays}) =>
       ListeningDay(
         userId: userId ?? this.userId,
         day: day ?? this.day,
@@ -222,6 +242,7 @@ class ListeningDay extends DataClass implements Insertable<ListeningDay> {
         artist: artist ?? this.artist,
         artwork: artwork.present ? artwork.value : this.artwork,
         listenedMs: listenedMs ?? this.listenedMs,
+        plays: plays ?? this.plays,
       );
   ListeningDay copyWithCompanion(ListeningDaysCompanion data) {
     return ListeningDay(
@@ -233,6 +254,7 @@ class ListeningDay extends DataClass implements Insertable<ListeningDay> {
       artwork: data.artwork.present ? data.artwork.value : this.artwork,
       listenedMs:
           data.listenedMs.present ? data.listenedMs.value : this.listenedMs,
+      plays: data.plays.present ? data.plays.value : this.plays,
     );
   }
 
@@ -245,14 +267,15 @@ class ListeningDay extends DataClass implements Insertable<ListeningDay> {
           ..write('title: $title, ')
           ..write('artist: $artist, ')
           ..write('artwork: $artwork, ')
-          ..write('listenedMs: $listenedMs')
+          ..write('listenedMs: $listenedMs, ')
+          ..write('plays: $plays')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode =>
-      Object.hash(userId, day, trackId, title, artist, artwork, listenedMs);
+  int get hashCode => Object.hash(
+      userId, day, trackId, title, artist, artwork, listenedMs, plays);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -263,7 +286,8 @@ class ListeningDay extends DataClass implements Insertable<ListeningDay> {
           other.title == this.title &&
           other.artist == this.artist &&
           other.artwork == this.artwork &&
-          other.listenedMs == this.listenedMs);
+          other.listenedMs == this.listenedMs &&
+          other.plays == this.plays);
 }
 
 class ListeningDaysCompanion extends UpdateCompanion<ListeningDay> {
@@ -274,6 +298,7 @@ class ListeningDaysCompanion extends UpdateCompanion<ListeningDay> {
   final Value<String> artist;
   final Value<String?> artwork;
   final Value<int> listenedMs;
+  final Value<int> plays;
   final Value<int> rowid;
   const ListeningDaysCompanion({
     this.userId = const Value.absent(),
@@ -283,6 +308,7 @@ class ListeningDaysCompanion extends UpdateCompanion<ListeningDay> {
     this.artist = const Value.absent(),
     this.artwork = const Value.absent(),
     this.listenedMs = const Value.absent(),
+    this.plays = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   ListeningDaysCompanion.insert({
@@ -293,6 +319,7 @@ class ListeningDaysCompanion extends UpdateCompanion<ListeningDay> {
     required String artist,
     this.artwork = const Value.absent(),
     required int listenedMs,
+    this.plays = const Value.absent(),
     this.rowid = const Value.absent(),
   })  : userId = Value(userId),
         day = Value(day),
@@ -308,6 +335,7 @@ class ListeningDaysCompanion extends UpdateCompanion<ListeningDay> {
     Expression<String>? artist,
     Expression<String>? artwork,
     Expression<int>? listenedMs,
+    Expression<int>? plays,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -318,6 +346,7 @@ class ListeningDaysCompanion extends UpdateCompanion<ListeningDay> {
       if (artist != null) 'artist': artist,
       if (artwork != null) 'artwork': artwork,
       if (listenedMs != null) 'listened_ms': listenedMs,
+      if (plays != null) 'plays': plays,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -330,6 +359,7 @@ class ListeningDaysCompanion extends UpdateCompanion<ListeningDay> {
       Value<String>? artist,
       Value<String?>? artwork,
       Value<int>? listenedMs,
+      Value<int>? plays,
       Value<int>? rowid}) {
     return ListeningDaysCompanion(
       userId: userId ?? this.userId,
@@ -339,6 +369,7 @@ class ListeningDaysCompanion extends UpdateCompanion<ListeningDay> {
       artist: artist ?? this.artist,
       artwork: artwork ?? this.artwork,
       listenedMs: listenedMs ?? this.listenedMs,
+      plays: plays ?? this.plays,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -367,6 +398,9 @@ class ListeningDaysCompanion extends UpdateCompanion<ListeningDay> {
     if (listenedMs.present) {
       map['listened_ms'] = Variable<int>(listenedMs.value);
     }
+    if (plays.present) {
+      map['plays'] = Variable<int>(plays.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -383,6 +417,7 @@ class ListeningDaysCompanion extends UpdateCompanion<ListeningDay> {
           ..write('artist: $artist, ')
           ..write('artwork: $artwork, ')
           ..write('listenedMs: $listenedMs, ')
+          ..write('plays: $plays, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -3537,6 +3572,7 @@ typedef $$ListeningDaysTableCreateCompanionBuilder = ListeningDaysCompanion
   required String artist,
   Value<String?> artwork,
   required int listenedMs,
+  Value<int> plays,
   Value<int> rowid,
 });
 typedef $$ListeningDaysTableUpdateCompanionBuilder = ListeningDaysCompanion
@@ -3548,6 +3584,7 @@ typedef $$ListeningDaysTableUpdateCompanionBuilder = ListeningDaysCompanion
   Value<String> artist,
   Value<String?> artwork,
   Value<int> listenedMs,
+  Value<int> plays,
   Value<int> rowid,
 });
 
@@ -3580,6 +3617,9 @@ class $$ListeningDaysTableFilterComposer
 
   ColumnFilters<int> get listenedMs => $composableBuilder(
       column: $table.listenedMs, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get plays => $composableBuilder(
+      column: $table.plays, builder: (column) => ColumnFilters(column));
 }
 
 class $$ListeningDaysTableOrderingComposer
@@ -3611,6 +3651,9 @@ class $$ListeningDaysTableOrderingComposer
 
   ColumnOrderings<int> get listenedMs => $composableBuilder(
       column: $table.listenedMs, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get plays => $composableBuilder(
+      column: $table.plays, builder: (column) => ColumnOrderings(column));
 }
 
 class $$ListeningDaysTableAnnotationComposer
@@ -3642,6 +3685,9 @@ class $$ListeningDaysTableAnnotationComposer
 
   GeneratedColumn<int> get listenedMs => $composableBuilder(
       column: $table.listenedMs, builder: (column) => column);
+
+  GeneratedColumn<int> get plays =>
+      $composableBuilder(column: $table.plays, builder: (column) => column);
 }
 
 class $$ListeningDaysTableTableManager extends RootTableManager<
@@ -3677,6 +3723,7 @@ class $$ListeningDaysTableTableManager extends RootTableManager<
             Value<String> artist = const Value.absent(),
             Value<String?> artwork = const Value.absent(),
             Value<int> listenedMs = const Value.absent(),
+            Value<int> plays = const Value.absent(),
             Value<int> rowid = const Value.absent(),
           }) =>
               ListeningDaysCompanion(
@@ -3687,6 +3734,7 @@ class $$ListeningDaysTableTableManager extends RootTableManager<
             artist: artist,
             artwork: artwork,
             listenedMs: listenedMs,
+            plays: plays,
             rowid: rowid,
           ),
           createCompanionCallback: ({
@@ -3697,6 +3745,7 @@ class $$ListeningDaysTableTableManager extends RootTableManager<
             required String artist,
             Value<String?> artwork = const Value.absent(),
             required int listenedMs,
+            Value<int> plays = const Value.absent(),
             Value<int> rowid = const Value.absent(),
           }) =>
               ListeningDaysCompanion.insert(
@@ -3707,6 +3756,7 @@ class $$ListeningDaysTableTableManager extends RootTableManager<
             artist: artist,
             artwork: artwork,
             listenedMs: listenedMs,
+            plays: plays,
             rowid: rowid,
           ),
           withReferenceMapper: (p0) => p0
