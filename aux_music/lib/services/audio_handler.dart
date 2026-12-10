@@ -73,11 +73,14 @@ class AuxAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   late final ProviderSubscription<MusicTaste> _radioTaste;
   void checkpointListening() => _meter.flush();
 
-  void _updateListening() {
-    final source = _player.sequenceState?.currentSource?.tag;
+  void _updateListening({bool replay = false}) {
+    final source = _player.sequenceState?.currentSource;
+    final item = source?.tag;
     final active = _player.playing && _player.processingState == ProcessingState.ready;
+    final ended = _player.processingState == ProcessingState.completed ||
+        _player.processingState == ProcessingState.idle;
     _meter.update(_ref.read(authServiceProvider).currentUser?.uid,
-        active && source is MediaItem ? source : null);
+        !ended && item is MediaItem ? item : null, source: source, active: active, replay: replay);
   }
 
   Future<void> _init() async {
@@ -87,6 +90,13 @@ class AuxAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     _radioTaste = _ref.listen(tasteProvider, (_, __) {});
     _player.playerStateStream.listen((_) => _updateListening());
     _player.sequenceStateStream.listen((_) => _updateListening());
+    _player.positionDiscontinuityStream.listen((event) {
+      if (event.reason == PositionDiscontinuityReason.autoAdvance &&
+          event.previousEvent.currentIndex == event.event.currentIndex &&
+          _player.loopMode != LoopMode.off) {
+        _updateListening(replay: true);
+      }
+    });
     _ref.listen(authStateProvider, (_, __) => _updateListening());
 
     // Forward player state → audio_service playbackState
@@ -432,6 +442,7 @@ class AuxAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     // If >3s in, restart track; otherwise go to previous
     if (_player.position.inSeconds > 3) {
       await _player.seek(Duration.zero);
+      _updateListening(replay: true);
     } else {
       final prevIndex = (_player.currentIndex ?? 1) - 1;
       final q = queue.value;
@@ -451,10 +462,12 @@ class AuxAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   Future<void> skipToQueueItem(int index) async {
     final q = queue.value;
     if (index < q.length) {
+      final restarting = index == _player.currentIndex && _player.processingState == ProcessingState.ready;
       if (!_isLoadingStream) {
         mediaItem.add(q[index]);
       }
       await _player.seek(Duration.zero, index: index);
+      if (restarting) _updateListening(replay: true);
       if (!_player.playing) {
         await _player.play();
       }
