@@ -20,6 +20,7 @@ Future<AuxAudioHandler> initAudioHandler(ProviderContainer ref) {
     config: const AudioServiceConfig(
       androidNotificationChannelId: 'com.example.aux_music.channel.audio',
       androidNotificationChannelName: 'Aux Music Playback',
+      androidNotificationIcon: 'mipmap/launcher_icon',
       androidNotificationOngoing: true,
       androidStopForegroundOnPause: true,
       androidShowNotificationBadge: true,
