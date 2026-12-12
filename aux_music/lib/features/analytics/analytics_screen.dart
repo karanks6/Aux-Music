@@ -85,7 +85,7 @@ class _WeekdayChartState extends State<_WeekdayChart> {
   @override
   Widget build(BuildContext context) {
     final peak = widget.times.reduce((a, b) => a > b ? a : b);
-    final day = selected ?? widget.times.indexOf(peak);
+    final day = selected ?? (DateTime.now().weekday - 1);
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Text('Plays by weekday',
           style: Theme.of(context).textTheme.headlineSmall),
@@ -112,11 +112,14 @@ class _WeekdayChartState extends State<_WeekdayChart> {
                                         color: day == i
                                             ? AuxColors.ember
                                             : AuxColors.ember
-                                                .withValues(alpha: .4),
+                                                .withValues(alpha: .55),
                                         borderRadius:
                                             BorderRadius.circular(5))))),
                         Text(names[i].substring(0, 3),
-                            style: Theme.of(context).textTheme.labelSmall),
+                            style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                              color: day == i ? AuxColors.ember : context.colors.paperMuted,
+                              fontWeight: day == i ? FontWeight.bold : FontWeight.normal,
+                            )),
                       ])))),
       ]),
     ]);
