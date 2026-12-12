@@ -173,8 +173,14 @@ void main() {
 
   testWidgets('recap switches favorites and period, handles empty history',
       (tester) async {
+    const weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+    final today = DateTime.now();
+    final yesterday = DateTime(today.year, today.month, today.day - 1);
+    final todayName = weekdays[today.weekday - 1];
+    final yesterdayName = weekdays[yesterday.weekday - 1];
     await tester.pumpWidget(ProviderScope(overrides: [
-      listeningDaysProvider(0).overrideWith((ref) => Stream.value([day])),
+      listeningDaysProvider(0).overrideWith((ref) =>
+          Stream.value([day.copyWith(day: calendarDay(yesterday))])),
       listeningDaysProvider(7).overrideWith((ref) => Stream.value([])),
     ], child: const MaterialApp(home: AnalyticsScreen())));
     await tester.pumpAndSettle();
@@ -185,9 +191,16 @@ void main() {
     expect(find.text('Luna'), findsNothing);
     await tester.drag(find.byType(ListView), const Offset(0, -430));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Wed'));
+    Text weekdayLabel(String name) =>
+        tester.widget<Text>(find.text(name.substring(0, 3)));
+    expect(find.text('$todayName  ·  0 plays'), findsOneWidget);
+    expect(weekdayLabel(todayName).style!.fontWeight, FontWeight.bold);
+    expect(weekdayLabel(yesterdayName).style!.fontWeight, FontWeight.normal);
+    await tester.tap(find.text(yesterdayName.substring(0, 3)));
     await tester.pumpAndSettle();
-    expect(find.text('Wednesday  ·  0 plays'), findsOneWidget);
+    expect(find.text('$yesterdayName  ·  1 play'), findsOneWidget);
+    expect(weekdayLabel(yesterdayName).style!.fontWeight, FontWeight.bold);
+    expect(weekdayLabel(todayName).style!.fontWeight, FontWeight.normal);
     await tester.drag(find.byType(ListView), const Offset(0, 600));
     await tester.pumpAndSettle();
     await tester.tap(find.text('7 days'));
