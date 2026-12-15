@@ -128,7 +128,9 @@ void main() {
       () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => server.close(force: true));
+    var feedRequests = 0;
     server.listen((req) {
+      feedRequests++;
       req.response.headers.contentType = ContentType('application', 'xml');
       req.response.write(
           '''<rss xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd">
@@ -136,6 +138,10 @@ void main() {
         <item><title>Episode A</title><guid>episode-a</guid>
         <pubDate>Tue, 01 Dec 2020 12:00:00 GMT</pubDate><itunes:duration>12:34</itunes:duration>
         <enclosure url="https://example.invalid/audio.mp3" type="audio/mpeg" /></item>
+        <item><title>Numeric offset</title><pubDate>1 Dec 2020 17:30:00 +0530</pubDate>
+        <enclosure url="https://example.invalid/offset.mp3"/></item>
+        <item><title>Unknown date</title><pubDate>unavailable</pubDate>
+        <enclosure url="https://example.invalid/unknown.mp3"/></item>
         <item><title>Entry without audio</title></item></channel></rss>''');
       req.response.close();
     });
@@ -145,10 +151,18 @@ void main() {
     expect(feed.title, 'QA feed');
     await podcasts.subscribe(feed);
     expect((await podcasts.watchSubscriptions().first).single.id, feed.id);
-    final episode = (await podcasts.fetchEpisodes(feed)).single;
+    final requestsBeforeEpisodes = feedRequests;
+    final results = await Future.wait([podcasts.fetchEpisodes(feed), podcasts.fetchEpisodes(feed)]);
+    final episodes = results.first;
+    expect(episodes.length, 3);
+    expect(episodes[1].publishedAt, DateTime.utc(2020, 12, 1, 12));
+    expect(episodes[2].publishedAt, isNull);
+    await podcasts.fetchEpisodes(feed);
+    expect(feedRequests - requestsBeforeEpisodes, 1);
+    final episode = episodes.first;
     expect(episode.durationMs, 754000);
     await podcasts.unsubscribe(feed.id);
     expect(await podcasts.watchSubscriptions().first, isEmpty);
-    expect(episode.publishedAt.toUtc(), DateTime.utc(2020, 12, 1, 12));
+    expect(episode.publishedAt?.toUtc(), DateTime.utc(2020, 12, 1, 12));
   });
 }
