@@ -122,20 +122,10 @@ module.exports = {
   },
 
   async searchPodcasts(query, { limit = 20 } = {}) {
-    try {
-      const yt = await getInnertube();
-      // youtubei.js doesn't reliably support type: 'episodes' for Music search (returns empty/errors)
-      // We fall back to searching for videos and appending "podcast" to ensure we get podcast episodes
-      // rather than normal songs.
-      const finalQuery = query.toLowerCase().includes('podcast') ? query : `${query} podcast`;
-      const results = await yt.music.search(finalQuery, { type: 'video' });
-      
-      const tracks = getTracksFromResult(results);
-      return tracks.slice(0, limit).map(parseTrack).filter(Boolean);
-    } catch (e) {
-      console.error('[YouTubeMusic] Podcast search failed', e);
-      return [];
-    }
+    const yt = await getInnertube();
+    const finalQuery = query.toLowerCase().includes('podcast') ? query : `${query} podcast`;
+    const results = await yt.music.search(finalQuery, { type: 'video' });
+    return getTracksFromResult(results).map(parseTrack).filter(Boolean).slice(0, limit);
   },
 
 
