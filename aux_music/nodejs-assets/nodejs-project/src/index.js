@@ -7,8 +7,6 @@ if (typeof global.Intl === 'undefined') {
   global.Intl = require('intl');
 }
 
-process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
-
 const dns = require('dns');
 // Android 11+ restricts reading net.dns1 property, which breaks Node's c-ares DNS resolver.
 // Hardcode public DNS servers to fix ENOTFOUND and 'fetch failed' errors on Android.
@@ -149,15 +147,16 @@ fastify.get('/search', async (request, reply) => {
 fastify.get('/search/podcasts', async (request, reply) => {
   const { q, limit = '20' } = request.query;
 
-  if (!q || q.trim().length < 1) {
+  if (typeof q !== 'string' || !q.trim()) {
     return reply.status(400).send({ error: 'Query parameter "q" is required.' });
   }
 
-  const limitNum = Math.min(parseInt(limit, 10) || 20, 50);
+  const limitNum = Math.max(1, Math.min(parseInt(limit, 10) || 20, 50));
 
   try {
     const results = await youtubeMusicAdapter.searchPodcasts(q.trim(), { limit: limitNum });
-    return { data: deduplicateTracks(results), count: results.length };
+    const data = deduplicateTracks(results);
+    return { data, count: data.length };
   } catch (err) {
     fastify.log.error(err);
     return reply.status(502).send({ error: 'Failed to search podcasts.' });
@@ -357,9 +356,8 @@ function deduplicateTracks(tracks) {
 // ── Start ─────────────────────────────────────────────────────────────
 
 // When running embedded on device, always bind to localhost only for security.
-// HOST env var can override for development PC usage.
 const port = parseInt(process.env.PORT || '3000', 10);
-const host = process.env.HOST || '0.0.0.0';
+const host = '127.0.0.1';
 
 fastify.listen({ port, host }, (err) => {
   if (err) {
