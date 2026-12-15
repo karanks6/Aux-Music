@@ -159,11 +159,17 @@ void main() {
       raw.execute('CREATE TABLE listening_days (user_id TEXT, day TEXT, track_id TEXT, title TEXT, artist TEXT, artwork TEXT, listened_ms INTEGER, PRIMARY KEY(user_id, day, track_id))');
       raw.execute("INSERT INTO listening_days VALUES ('u', '2026-12-08', 'a', 'Song', 'Artist', NULL, 120000)");
       raw.execute('PRAGMA user_version = 3');
+      raw.execute('CREATE TABLE playlists (id INTEGER PRIMARY KEY)');
+      raw.execute('CREATE TABLE playlist_tracks (playlist_id INTEGER)');
+      raw.execute('INSERT INTO playlists VALUES (1)');
+      raw.execute('INSERT INTO playlist_tracks VALUES (1), (2)');
     }));
     addTearDown(db.close);
     final history = ListeningHistory(db);
     final old = ListeningRecap(await history.watch('u').first);
     expect(old.total, 120000);
+    final memberships = await db.customSelect('SELECT playlist_id FROM playlist_tracks').get();
+    expect(memberships.map((row) => row.read<int>('playlist_id')), [1]);
     expect(old.rankedSongs, isEmpty);
     await history.record('u', 'a', 'Song', 'Artist', null, now, Duration.zero, startedPlay: true);
     final current = (await history.watch('u').first).single;
