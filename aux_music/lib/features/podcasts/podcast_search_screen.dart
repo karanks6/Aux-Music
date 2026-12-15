@@ -9,18 +9,13 @@ import '../../core/providers/podcast_providers.dart';
 import '../../core/playback/playback_providers.dart';
 import '../../data/models/track.dart';
 
-final _podcastSearchQueryProvider = StateProvider<String>((ref) => '');
-
-final podcastSearchProvider = FutureProvider.autoDispose<List<Track>>((ref) async {
-  final query = ref.watch(_podcastSearchQueryProvider);
-  if (query.trim().isEmpty) return [];
-
-  // Debounce logic
-  await Future.delayed(const Duration(milliseconds: 500));
-  if (ref.state is AsyncLoading) return []; // In case it gets cancelled
-
+final podcastSearchProvider = FutureProvider.autoDispose.family<List<Track>, String>((ref, query) async {
+  var disposed = false;
+  ref.onDispose(() => disposed = true);
   final repo = ref.read(podcastRepositoryProvider);
-  return repo.searchYoutubePodcasts(query.trim());
+  await Future<void>.delayed(const Duration(milliseconds: 180));
+  if (disposed) return [];
+  return repo.searchYoutubePodcasts(query);
 });
 
 class PodcastSearchScreen extends ConsumerStatefulWidget {
@@ -33,6 +28,7 @@ class PodcastSearchScreen extends ConsumerStatefulWidget {
 class _PodcastSearchScreenState extends ConsumerState<PodcastSearchScreen> {
   final _searchController = TextEditingController();
   final _focusNode = FocusNode();
+  String _query = '';
 
   @override
   void initState() {
@@ -49,7 +45,7 @@ class _PodcastSearchScreenState extends ConsumerState<PodcastSearchScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final searchResults = ref.watch(podcastSearchProvider);
+    final searchResults = _query.isEmpty ? null : ref.watch(podcastSearchProvider(_query));
 
     return Scaffold(
       backgroundColor: context.colors.ink,
@@ -70,7 +66,7 @@ class _PodcastSearchScreenState extends ConsumerState<PodcastSearchScreen> {
             border: InputBorder.none,
           ),
           onChanged: (val) {
-            ref.read(_podcastSearchQueryProvider.notifier).state = val;
+            setState(() => _query = val.trim());
           },
         ),
         actions: [
@@ -79,13 +75,13 @@ class _PodcastSearchScreenState extends ConsumerState<PodcastSearchScreen> {
               icon: Icon(Icons.clear, color: context.colors.paperMuted),
               onPressed: () {
                 _searchController.clear();
-                ref.read(_podcastSearchQueryProvider.notifier).state = '';
+                setState(() => _query = '');
                 _focusNode.requestFocus();
               },
             ),
         ],
       ),
-      body: _searchController.text.isEmpty
+      body: searchResults == null
           ? Center(
               child: Text(
                 'Search for podcast episodes.',
