@@ -8,6 +8,12 @@
 
 ---
 
+## Android release signing
+
+For a release build, set `storeFile`, `storePassword`, `keyAlias`, and `keyPassword` in the ignored `android/key.properties` file. Use your app's existing upload keystore. The keystore path can be absolute or relative to the `android` directory. On Windows, use forward slashes in this file.
+
+CI can supply the same values through `AUX_KEYSTORE_FILE`, `AUX_KEYSTORE_PASSWORD`, `AUX_KEY_ALIAS`, and `AUX_KEY_PASSWORD`. Run `flutter build appbundle --release` to build a signed bundle.
+
 ## 📖 Overview
 Aux is a modern, privacy-respecting, and completely free music and podcast streaming platform. By combining a beautiful, highly-responsive Flutter frontend with an embedded Node.js backend (BFF), Aux seamlessly aggregates audio content from multiple open sources directly on your device, without requiring an external centralized server.
 
