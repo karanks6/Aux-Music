@@ -26,7 +26,7 @@ class PodcastEpisode with _$PodcastEpisode {
     required String title,
     required String description,
     required String streamUrl,
-    required DateTime publishedAt,
+    DateTime? publishedAt,
     required int durationMs,
     String? artworkUrl,
   }) = _PodcastEpisode;
