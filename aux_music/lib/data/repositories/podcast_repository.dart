@@ -2,16 +2,70 @@ import 'package:drift/drift.dart';
 import 'package:xml/xml.dart';
 import 'package:dio/dio.dart';
 import 'dart:convert';
+import 'dart:io';
 import '../../data/models/podcast.dart';
 import '../../data/models/track.dart';
 import '../../core/config/env.dart';
 import '../local/database.dart';
 
+// Keep in-flight requests as well as recent successes. Several shelves can
+// request the same feed before the first response arrives.
+class _PodcastCache<T> {
+  final _entries = <String, ({DateTime expires, Future<T> value})>{};
+
+  Future<T> get(String key, Future<T> Function() load) {
+    final now = DateTime.now();
+    final existing = _entries[key];
+    if (existing != null && existing.expires.isAfter(now)) return existing.value;
+    if (_entries.length >= 64) _entries.remove(_entries.keys.first);
+    final value = load();
+    _entries[key] = (expires: now.add(const Duration(minutes: 10)), value: value);
+    value.then<void>((_) {}, onError: (Object _, StackTrace __) {
+      if (identical(_entries[key]?.value, value)) _entries.remove(key);
+    });
+    return value;
+  }
+}
+
+DateTime? _episodeDate(String? raw) {
+  if (raw == null) return null;
+  final text = raw.trim();
+  final isoDate = DateTime.tryParse(text);
+  if (isoDate != null) return isoDate;
+  final match = RegExp(
+    r'^(?:[A-Za-z]{3},\s*)?(\d{1,2}\s+[A-Za-z]{3}\s+\d{4})\s+(\d{2}:\d{2})(:\d{2})?\s+([+-]\d{2}:?\d{2}|[A-Za-z]{1,3})$',
+  ).firstMatch(text.replaceAll(RegExp(r'\s+'), ' '));
+  if (match == null) return null;
+  final zone = match[4]!.toUpperCase();
+  const offsets = {'UT': 0, 'UTC': 0, 'GMT': 0, 'Z': 0, 'EST': -300,
+    'EDT': -240, 'CST': -360, 'CDT': -300, 'MST': -420, 'MDT': -360,
+    'PST': -480, 'PDT': -420};
+  var minutes = offsets[zone];
+  if (minutes == null) {
+    if (!zone.startsWith('+') && !zone.startsWith('-')) return null;
+    final numeric = zone.replaceAll(':', '');
+    final hours = int.parse(numeric.substring(1, 3));
+    final remainder = int.parse(numeric.substring(3));
+    if (hours > 23 || remainder > 59) return null;
+    minutes = (hours * 60 + remainder) * (zone.startsWith('-') ? -1 : 1);
+  }
+  try {
+    // HttpDate requires a weekday and GMT. RSS permits an omitted weekday
+    // and a numeric zone, so normalize those before applying the UTC offset.
+    final date = HttpDate.parse('Mon, ${match[1]} ${match[2]}${match[3] ?? ':00'} GMT');
+    return date.subtract(Duration(minutes: minutes));
+  } on HttpException {
+    return null;
+  }
+}
+
 class PodcastRepository {
   final AuxDatabase _db;
-  final Dio _dio = Dio();
+  final Dio _dio;
 
-  PodcastRepository(this._db);
+  PodcastRepository(this._db, {Dio? client})
+      : _dio = client ?? Dio(BaseOptions(connectTimeout: const Duration(seconds: 6),
+            receiveTimeout: const Duration(seconds: 10)));
 
   // ── Subscriptions ────────────────────────────────────────────────
 
@@ -72,22 +126,19 @@ class PodcastRepository {
   }
 
   // ── Cache ────────────────────────────────────────────────────────
-  final Map<String, List<Podcast>> _searchCache = {};
-  final Map<String, List<PodcastEpisode>> _episodeCache = {};
+  final _searchCache = _PodcastCache<List<Podcast>>();
+  final _episodeCache = _PodcastCache<List<PodcastEpisode>>();
+  final _videoSearchCache = _PodcastCache<List<Track>>();
 
   // ── iTunes API Search ────────────────────────────────────────────
 
   Future<List<Podcast>> searchPodcasts(String term, {int limit = 10}) async {
     final cacheKey = '$term-$limit';
-    if (_searchCache.containsKey(cacheKey)) {
-      return _searchCache[cacheKey]!;
-    }
-
     try {
+      return await _searchCache.get(cacheKey, () async {
       final url = 'https://itunes.apple.com/search?term=${Uri.encodeComponent(term)}&entity=podcast&limit=$limit';
       final response = await _dio.get(url);
       
-      final data = response.data is String ? response.data : response.data.toString();
       Map<String, dynamic> json;
       if (response.data is Map<String, dynamic>) {
         json = response.data;
@@ -113,39 +164,28 @@ class PodcastRepository {
           artworkUrl: r['artworkUrl600'] as String? ?? r['artworkUrl100'] as String?,
         ));
       }
-      _searchCache[cacheKey] = podcasts;
       return podcasts;
+      });
     } catch (e) {
       print('iTunes search error for $term: $e');
       return [];
     }
   }
 
-  Future<List<Track>> searchYoutubePodcasts(String term, {int limit = 20}) async {
-    try {
-      // Use Env.bffUrl to hit the local node server
-      final url = '${Env.bffUrl}/search/podcasts?q=${Uri.encodeComponent(term)}&limit=$limit';
-      final response = await _dio.get(url);
-      
-      final data = response.data['data'] as List<dynamic>? ?? [];
-      
-      // Parse the JSON array into Track objects
-      return data.map((json) {
-        // Because BFF uses youtube_music.js parseTrack format, we map it directly
-        return Track.fromJson(json as Map<String, dynamic>);
-      }).toList();
-    } catch (e) {
-      print('YouTube podcast search error for $term: $e');
-      return [];
-    }
+  Future<List<Track>> searchYoutubePodcasts(String term, {int limit = 20}) {
+    final query = term.trim();
+    if (query.isEmpty) return Future.value([]);
+    return _videoSearchCache.get('${query.toLowerCase()}-$limit', () async {
+      final response = await _dio.get('${Env.bffUrl}/search/podcasts',
+          queryParameters: {'q': query, 'limit': limit});
+      final data = response.data['data'] as List;
+      return data.cast<Map<String, dynamic>>().map(Track.fromJson).toList();
+    });
   }
 
   Future<List<PodcastEpisode>> fetchEpisodes(Podcast podcast) async {
-    if (_episodeCache.containsKey(podcast.id)) {
-      return _episodeCache[podcast.id]!;
-    }
-
     try {
+      return await _episodeCache.get(podcast.feedUrl, () async {
       final response = await _dio.get(podcast.feedUrl);
       final document = XmlDocument.parse(response.data.toString());
       final items = document.findAllElements('item');
@@ -161,12 +201,6 @@ class PodcastRepository {
 
         final guid = item.findElements('guid').firstOrNull?.innerText ?? streamUrl;
         final pubDateStr = item.findElements('pubDate').firstOrNull?.innerText;
-        DateTime? pubDate;
-        if (pubDateStr != null) {
-          try {
-            pubDate = DateTime.parse(pubDateStr);
-          } catch (_) {}
-        }
 
         final itunesDuration = item.findElements('itunes:duration').firstOrNull?.innerText;
         int durationMs = 0;
@@ -191,14 +225,14 @@ class PodcastRepository {
           title: title,
           description: description,
           streamUrl: streamUrl,
-          publishedAt: pubDate ?? DateTime.now(),
+          publishedAt: _episodeDate(pubDateStr),
           durationMs: durationMs,
           artworkUrl: image ?? podcast.artworkUrl,
         ));
       }
       
-      _episodeCache[podcast.id] = episodes;
       return episodes;
+      });
     } catch (e) {
       print('Fetch episodes error for ${podcast.title}: $e');
       return [];
