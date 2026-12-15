@@ -6,7 +6,6 @@ import '../../core/theme/app_spacing.dart';
 import '../../core/router/app_router.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/providers/podcast_providers.dart';
-import '../../core/di/providers.dart';
 import '../../core/playback/playback_providers.dart';
 import '../../data/models/track.dart';
 import '../../data/models/podcast.dart';
@@ -21,35 +20,19 @@ class PodcastShelfData {
   PodcastShelfData({required this.title, required this.isEpisodes, required this.items});
 }
 
-final _podcastShelvesProvider = FutureProvider<List<PodcastShelfData>>((ref) async {
-  final repo = ref.read(podcastRepositoryProvider);
-  final shelves = <PodcastShelfData>[];
-  final globalSeenUrls = <String>{};
+final _podcastShelvesProvider = StreamProvider<List<PodcastShelfData>>((ref) async* {
+  final repo = ref.watch(podcastRepositoryProvider);
 
-  // Helper to fetch latest episodes for a query
-  Future<List<Track>> getEpisodesForQuery(String query, {int limit = 4, int episodesPerPodcast = 1, bool useGlobalSeen = true}) async {
+  Future<List<Track>> getEpisodesForQuery(String query,
+      {int limit = 1, int episodesPerPodcast = 1}) async {
     final pods = await repo.searchPodcasts(query, limit: limit);
-    final tracks = <Track>[];
-    for (final pod in pods) {
-      try {
-        final eps = await repo.fetchEpisodes(pod);
-        int added = 0;
-        for (final ep in eps) {
-          if (ep.streamUrl != null) {
-            if (useGlobalSeen) {
-              if (globalSeenUrls.contains(ep.streamUrl)) continue;
-              globalSeenUrls.add(ep.streamUrl!);
-            }
-            tracks.add(ep.toTrack(podcastTitle: pod.title, podcastAuthor: pod.author));
-            added++;
-            if (added >= episodesPerPodcast) break;
-          }
-        }
-      } catch (e) {
-        // ignore
-      }
-    }
-    return tracks;
+    final feeds = await Future.wait(pods.map(repo.fetchEpisodes));
+    final seenUrls = <String>{};
+    return [
+      for (var i = 0; i < pods.length; i++)
+        for (final episode in feeds[i].where((ep) => seenUrls.add(ep.streamUrl)).take(episodesPerPodcast))
+          episode.toTrack(podcastTitle: pods[i].title, podcastAuthor: pods[i].author),
+    ];
   }
 
   // 1. Latest Hindi Content Episodes (Explicitly requested by user)
@@ -99,63 +82,33 @@ final _podcastShelvesProvider = FutureProvider<List<PodcastShelfData>>((ref) asy
   epCategories.shuffle();
   final selectedEpCategories = epCategories.take(1).toList(); 
 
-  // Fire ALL requests concurrently!
-  final results = await Future.wait([
-    Future.wait(hindiNames.map((name) => getEpisodesForQuery(name, limit: 1, episodesPerPodcast: 2, useGlobalSeen: false))),
-    Future.wait(popularChannels.map((channel) async {
-      final eps = await getEpisodesForQuery(channel, limit: 1, episodesPerPodcast: 15, useGlobalSeen: false);
-      return {'title': channel, 'eps': eps};
-    })),
-    Future.wait(selectedCategories.map((cat) async {
-      final pods = await repo.searchPodcasts(cat['query']!, limit: 10);
-      return {'title': cat['title']!, 'pods': pods};
-    })),
-    Future.wait(selectedEpCategories.map((cat) async {
-      final eps = await getEpisodesForQuery(cat['query']!, limit: 6, useGlobalSeen: true);
-      return {'title': cat['title']!, 'eps': eps};
-    })),
-  ]);
+  final pending = <Future<PodcastShelfData>>[
+    Future.wait(hindiNames.map((name) => getEpisodesForQuery(name, episodesPerPodcast: 2)))
+        .then((feeds) => PodcastShelfData(title: 'Latest Episodes (Hindi)', isEpisodes: true,
+            items: (feeds.expand((feed) => feed).toList()..shuffle()).take(20).toList())),
+    for (final channel in popularChannels)
+      getEpisodesForQuery(channel, episodesPerPodcast: 15).then((episodes) =>
+          PodcastShelfData(title: channel, isEpisodes: true, items: episodes)),
+    for (final category in selectedCategories)
+      repo.searchPodcasts(category['query']!).then((pods) =>
+          PodcastShelfData(title: category['title']!, isEpisodes: false, items: pods)),
+    for (final category in selectedEpCategories)
+      getEpisodesForQuery(category['query']!, limit: 6).then((episodes) =>
+          PodcastShelfData(title: category['title']!, isEpisodes: true, items: episodes)),
+  ];
 
-  // Process Hindi Results
-  final hindiResults = results[0] as List<List<Track>>;
-  final latestTracks = hindiResults.expand((eps) => eps).toList();
-  if (latestTracks.isNotEmpty) {
-    latestTracks.shuffle();
-    shelves.add(PodcastShelfData(
-      title: 'Latest Episodes (Hindi)',
-      isEpisodes: true,
-      items: latestTracks.take(20).toList(),
-    ));
+  // Publish each completed shelf immediately, retaining its editorial position.
+  final shelves = List<PodcastShelfData?>.filled(pending.length, null);
+  final completions = pending.indexed.map((entry) async => (entry.$1, await entry.$2));
+  var hasResults = false;
+  await for (final (index, shelf) in Stream.fromFutures(completions)) {
+    if (shelf.items.isEmpty) continue;
+    hasResults = true;
+    shelves[index] = shelf;
+    yield shelves.whereType<PodcastShelfData>().toList();
   }
+  if (!hasResults) yield [];
 
-  // Process Popular Channel Results
-  final popularResults = results[1] as List<Map<String, dynamic>>;
-  for (final res in popularResults) {
-    final eps = res['eps'] as List<Track>;
-    if (eps.isNotEmpty) {
-      shelves.add(PodcastShelfData(title: res['title'] as String, isEpisodes: true, items: eps));
-    }
-  }
-
-  // Process Album Results
-  final albumResults = results[2] as List<Map<String, dynamic>>;
-  for (final res in albumResults) {
-    final pods = res['pods'] as List<Podcast>;
-    if (pods.isNotEmpty) {
-      shelves.add(PodcastShelfData(title: res['title'] as String, isEpisodes: false, items: pods));
-    }
-  }
-
-  // Process Single Ep Results
-  final singleEpResults = results[3] as List<Map<String, dynamic>>;
-  for (final res in singleEpResults) {
-    final eps = res['eps'] as List<Track>;
-    if (eps.isNotEmpty) {
-      shelves.add(PodcastShelfData(title: res['title'] as String, isEpisodes: true, items: eps));
-    }
-  }
-
-  return shelves;
 });
 
 class PodcastsScreen extends ConsumerWidget {
@@ -171,7 +124,7 @@ class PodcastsScreen extends ConsumerWidget {
         color: AuxColors.ember,
         backgroundColor: context.colors.inkRaised,
         onRefresh: () async {
-          ref.invalidate(_podcastShelvesProvider);
+          await ref.refresh(_podcastShelvesProvider.future);
         },
         child: CustomScrollView(
           slivers: [
@@ -184,12 +137,17 @@ class PodcastsScreen extends ConsumerWidget {
                   ),
                   child: Row(
                     children: [
-                      Text(
+                      Expanded(child: Text(
                         'Podcasts',
                         style: AuxTypography.display.copyWith(
                           color: context.colors.paper,
                           fontSize: 26,
                         ),
+                      )),
+                      IconButton(
+                        tooltip: 'Search podcasts',
+                        icon: const Icon(Icons.search_rounded),
+                        onPressed: () => context.push(AppRoutes.podcastSearch),
                       ),
                     ],
                   ),
