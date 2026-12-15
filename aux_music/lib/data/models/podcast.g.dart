@@ -33,7 +33,9 @@ _$PodcastEpisodeImpl _$$PodcastEpisodeImplFromJson(Map<String, dynamic> json) =>
       title: json['title'] as String,
       description: json['description'] as String,
       streamUrl: json['streamUrl'] as String,
-      publishedAt: DateTime.parse(json['publishedAt'] as String),
+      publishedAt: json['publishedAt'] == null
+          ? null
+          : DateTime.parse(json['publishedAt'] as String),
       durationMs: (json['durationMs'] as num).toInt(),
       artworkUrl: json['artworkUrl'] as String?,
     );
@@ -46,7 +48,7 @@ Map<String, dynamic> _$$PodcastEpisodeImplToJson(
       'title': instance.title,
       'description': instance.description,
       'streamUrl': instance.streamUrl,
-      'publishedAt': instance.publishedAt.toIso8601String(),
+      'publishedAt': instance.publishedAt?.toIso8601String(),
       'durationMs': instance.durationMs,
       'artworkUrl': instance.artworkUrl,
     };
