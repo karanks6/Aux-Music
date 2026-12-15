@@ -24,7 +24,7 @@ class AuxDatabase extends _$AuxDatabase {
   AuxDatabase.forTesting(QueryExecutor executor) : super(executor);
 
   @override
-  int get schemaVersion => 4;
+  int get schemaVersion => 5;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -39,7 +39,12 @@ class AuxDatabase extends _$AuxDatabase {
             await m.addColumn(downloadedFiles, downloadedFiles.artistName);
             await m.addColumn(downloadedFiles, downloadedFiles.artworkUrl);
           }
+          if (from < 5) {
+            await customStatement('DELETE FROM playlist_tracks WHERE playlist_id '
+                'NOT IN (SELECT id FROM playlists)');
+          }
         },
+        beforeOpen: (_) => customStatement('PRAGMA foreign_keys = ON'),
       );
 }
 
