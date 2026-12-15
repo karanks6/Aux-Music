@@ -277,7 +277,7 @@ mixin _$PodcastEpisode {
   String get title => throw _privateConstructorUsedError;
   String get description => throw _privateConstructorUsedError;
   String get streamUrl => throw _privateConstructorUsedError;
-  DateTime get publishedAt => throw _privateConstructorUsedError;
+  DateTime? get publishedAt => throw _privateConstructorUsedError;
   int get durationMs => throw _privateConstructorUsedError;
   String? get artworkUrl => throw _privateConstructorUsedError;
 
@@ -303,7 +303,7 @@ abstract class $PodcastEpisodeCopyWith<$Res> {
       String title,
       String description,
       String streamUrl,
-      DateTime publishedAt,
+      DateTime? publishedAt,
       int durationMs,
       String? artworkUrl});
 }
@@ -328,7 +328,7 @@ class _$PodcastEpisodeCopyWithImpl<$Res, $Val extends PodcastEpisode>
     Object? title = null,
     Object? description = null,
     Object? streamUrl = null,
-    Object? publishedAt = null,
+    Object? publishedAt = freezed,
     Object? durationMs = null,
     Object? artworkUrl = freezed,
   }) {
@@ -353,10 +353,10 @@ class _$PodcastEpisodeCopyWithImpl<$Res, $Val extends PodcastEpisode>
           ? _value.streamUrl
           : streamUrl // ignore: cast_nullable_to_non_nullable
               as String,
-      publishedAt: null == publishedAt
+      publishedAt: freezed == publishedAt
           ? _value.publishedAt
           : publishedAt // ignore: cast_nullable_to_non_nullable
-              as DateTime,
+              as DateTime?,
       durationMs: null == durationMs
           ? _value.durationMs
           : durationMs // ignore: cast_nullable_to_non_nullable
@@ -383,7 +383,7 @@ abstract class _$$PodcastEpisodeImplCopyWith<$Res>
       String title,
       String description,
       String streamUrl,
-      DateTime publishedAt,
+      DateTime? publishedAt,
       int durationMs,
       String? artworkUrl});
 }
@@ -406,7 +406,7 @@ class __$$PodcastEpisodeImplCopyWithImpl<$Res>
     Object? title = null,
     Object? description = null,
     Object? streamUrl = null,
-    Object? publishedAt = null,
+    Object? publishedAt = freezed,
     Object? durationMs = null,
     Object? artworkUrl = freezed,
   }) {
@@ -431,10 +431,10 @@ class __$$PodcastEpisodeImplCopyWithImpl<$Res>
           ? _value.streamUrl
           : streamUrl // ignore: cast_nullable_to_non_nullable
               as String,
-      publishedAt: null == publishedAt
+      publishedAt: freezed == publishedAt
           ? _value.publishedAt
           : publishedAt // ignore: cast_nullable_to_non_nullable
-              as DateTime,
+              as DateTime?,
       durationMs: null == durationMs
           ? _value.durationMs
           : durationMs // ignore: cast_nullable_to_non_nullable
@@ -456,7 +456,7 @@ class _$PodcastEpisodeImpl extends _PodcastEpisode {
       required this.title,
       required this.description,
       required this.streamUrl,
-      required this.publishedAt,
+      this.publishedAt,
       required this.durationMs,
       this.artworkUrl})
       : super._();
@@ -475,7 +475,7 @@ class _$PodcastEpisodeImpl extends _PodcastEpisode {
   @override
   final String streamUrl;
   @override
-  final DateTime publishedAt;
+  final DateTime? publishedAt;
   @override
   final int durationMs;
   @override
@@ -536,7 +536,7 @@ abstract class _PodcastEpisode extends PodcastEpisode {
       required final String title,
       required final String description,
       required final String streamUrl,
-      required final DateTime publishedAt,
+      final DateTime? publishedAt,
       required final int durationMs,
       final String? artworkUrl}) = _$PodcastEpisodeImpl;
   const _PodcastEpisode._() : super._();
@@ -555,7 +555,7 @@ abstract class _PodcastEpisode extends PodcastEpisode {
   @override
   String get streamUrl;
   @override
-  DateTime get publishedAt;
+  DateTime? get publishedAt;
   @override
   int get durationMs;
   @override
