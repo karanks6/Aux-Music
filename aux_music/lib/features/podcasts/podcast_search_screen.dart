@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -9,14 +10,8 @@ import '../../core/providers/podcast_providers.dart';
 import '../../core/playback/playback_providers.dart';
 import '../../data/models/track.dart';
 
-final podcastSearchProvider = FutureProvider.autoDispose.family<List<Track>, String>((ref, query) async {
-  var disposed = false;
-  ref.onDispose(() => disposed = true);
-  final repo = ref.read(podcastRepositoryProvider);
-  await Future<void>.delayed(const Duration(milliseconds: 180));
-  if (disposed) return [];
-  return repo.searchYoutubePodcasts(query);
-});
+final podcastSearchProvider = FutureProvider.autoDispose.family<List<Track>, String>(
+    (ref, query) => ref.watch(podcastRepositoryProvider).searchYoutubePodcasts(query));
 
 class PodcastSearchScreen extends ConsumerStatefulWidget {
   const PodcastSearchScreen({super.key});
@@ -28,7 +23,18 @@ class PodcastSearchScreen extends ConsumerStatefulWidget {
 class _PodcastSearchScreenState extends ConsumerState<PodcastSearchScreen> {
   final _searchController = TextEditingController();
   final _focusNode = FocusNode();
+  Timer? _debounce;
   String _query = '';
+
+  void _search(String input) {
+    _debounce?.cancel();
+    final term = input.trim();
+    setState(() {});
+    if (term.isEmpty || term == _query) return;
+    _debounce = Timer(const Duration(milliseconds: 180), () {
+      setState(() => _query = term);
+    });
+  }
 
   @override
   void initState() {
@@ -38,6 +44,7 @@ class _PodcastSearchScreenState extends ConsumerState<PodcastSearchScreen> {
 
   @override
   void dispose() {
+    _debounce?.cancel();
     _searchController.dispose();
     _focusNode.dispose();
     super.dispose();
@@ -45,7 +52,10 @@ class _PodcastSearchScreenState extends ConsumerState<PodcastSearchScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final searchResults = _query.isEmpty ? null : ref.watch(podcastSearchProvider(_query));
+    final term = _searchController.text.trim();
+    final searchResults = term == _query && term.isNotEmpty
+        ? ref.watch(podcastSearchProvider(term))
+        : const AsyncLoading<List<Track>>();
 
     return Scaffold(
       backgroundColor: context.colors.ink,
@@ -65,9 +75,7 @@ class _PodcastSearchScreenState extends ConsumerState<PodcastSearchScreen> {
             hintStyle: AuxTypography.body.copyWith(color: context.colors.paperMuted),
             border: InputBorder.none,
           ),
-          onChanged: (val) {
-            setState(() => _query = val.trim());
-          },
+          onChanged: _search,
         ),
         actions: [
           if (_searchController.text.isNotEmpty)
@@ -75,13 +83,13 @@ class _PodcastSearchScreenState extends ConsumerState<PodcastSearchScreen> {
               icon: Icon(Icons.clear, color: context.colors.paperMuted),
               onPressed: () {
                 _searchController.clear();
-                setState(() => _query = '');
+                _search('');
                 _focusNode.requestFocus();
               },
             ),
         ],
       ),
-      body: searchResults == null
+      body: term.isEmpty
           ? Center(
               child: Text(
                 'Search for podcast episodes.',
