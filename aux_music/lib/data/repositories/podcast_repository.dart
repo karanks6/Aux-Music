@@ -1,5 +1,6 @@
 import 'package:drift/drift.dart';
 import 'package:xml/xml.dart';
+import 'package:xml/xml_events.dart';
 import 'package:dio/dio.dart';
 import 'dart:convert';
 import 'dart:io';
@@ -171,9 +172,14 @@ class PodcastRepository {
     final cacheKey = '$term-$limit';
     try {
       return await _searchCache.get(cacheKey, () async {
-        final url =
-            'https://itunes.apple.com/search?term=${Uri.encodeComponent(term)}&entity=podcast&limit=$limit';
-        final response = await _dio.get(url);
+        late Response<dynamic> response;
+        try {
+          response = await _dio.get('${Env.bffUrl}/podcasts/shows',
+              queryParameters: {'q': term, 'limit': limit});
+        } on DioException {
+          response = await _dio.get('https://itunes.apple.com/search',
+              queryParameters: {'term': term, 'entity': 'podcast', 'limit': limit});
+        }
 
         Map<String, dynamic> json;
         if (response.data is Map<String, dynamic>) {
@@ -220,71 +226,45 @@ class PodcastRepository {
     });
   }
 
-  Future<List<PodcastEpisode>> fetchEpisodes(Podcast podcast) async {
-    try {
-      return await _episodeCache.get(podcast.feedUrl, () async {
-        final response = await _dio.get(podcast.feedUrl);
-        final document = XmlDocument.parse(response.data.toString());
-        final items = document.findAllElements('item');
-
+  Future<List<PodcastEpisode>> fetchEpisodes(Podcast podcast, {int? limit}) {
+    final key = '${podcast.feedUrl}|${limit ?? 'all'}';
+    return _episodeCache.get(key, () async {
+      final cancel = CancelToken();
+      try {
+        final response = await _dio.get<ResponseBody>(podcast.feedUrl,
+            options: Options(responseType: ResponseType.stream), cancelToken: cancel);
+        final items = response.data!.stream.cast<List<int>>()
+            .transform(const Utf8Decoder(allowMalformed: true))
+            .toXmlEvents().normalizeEvents()
+            .selectSubtreeEvents((event) => event.name == 'item')
+            .toXmlNodes().expand((nodes) => nodes.whereType<XmlElement>());
         final episodes = <PodcastEpisode>[];
-        for (final item in items) {
-          final title = item.findElements('title').firstOrNull?.innerText ??
-              'Unknown Episode';
-          final description =
-              item.findElements('description').firstOrNull?.innerText ?? '';
-          final enclosure = item.findElements('enclosure').firstOrNull;
-          final streamUrl = enclosure?.getAttribute('url');
-
-          if (streamUrl == null) continue;
-
-          final guid =
-              item.findElements('guid').firstOrNull?.innerText ?? streamUrl;
-          final pubDateStr =
-              item.findElements('pubDate').firstOrNull?.innerText;
-
-          final itunesDuration =
-              item.findElements('itunes:duration').firstOrNull?.innerText;
-          int durationMs = 0;
-          if (itunesDuration != null) {
-            if (itunesDuration.contains(':')) {
-              final parts = itunesDuration.split(':');
-              if (parts.length == 3) {
-                durationMs = (int.parse(parts[0]) * 3600 +
-                        int.parse(parts[1]) * 60 +
-                        int.parse(parts[2])) *
-                    1000;
-              } else if (parts.length == 2) {
-                durationMs =
-                    (int.parse(parts[0]) * 60 + int.parse(parts[1])) * 1000;
-              }
-            } else {
-              durationMs = (int.tryParse(itunesDuration) ?? 0) * 1000;
-            }
-          }
-
-          final image = item
-              .findElements('itunes:image')
-              .firstOrNull
-              ?.getAttribute('href');
-
+        await for (final item in items) {
+          final url = item.getElement('enclosure')?.getAttribute('url')?.trim();
+          if (url == null || url.isEmpty) continue;
+          final streamUrl = Uri.parse(podcast.feedUrl).resolve(url);
+          if (!streamUrl.isScheme('https') && !streamUrl.isScheme('http')) continue;
+          final duration = item.getElement('itunes:duration')?.innerText.trim();
+          final parts = duration?.split(':').map(int.tryParse).toList();
+          final seconds = parts != null && parts.length <= 3 && parts.every((n) => n != null && n >= 0)
+              ? parts.fold<int>(0, (total, n) => total * 60 + n!)
+              : 0;
           episodes.add(PodcastEpisode(
-            id: guid,
+            id: item.getElement('guid')?.innerText ?? streamUrl.toString(),
             podcastId: podcast.id,
-            title: title,
-            description: description,
-            streamUrl: streamUrl,
-            publishedAt: _episodeDate(pubDateStr),
-            durationMs: durationMs,
-            artworkUrl: image ?? podcast.artworkUrl,
+            title: item.getElement('title')?.innerText ?? 'Unknown Episode',
+            description: item.getElement('description')?.innerText ?? '',
+            streamUrl: streamUrl.toString(),
+            publishedAt: _episodeDate(item.getElement('pubDate')?.innerText),
+            durationMs: seconds * 1000,
+            artworkUrl: item.getElement('itunes:image')?.getAttribute('href') ?? podcast.artworkUrl,
           ));
+          if (episodes.length == limit) break;
         }
-
         return episodes;
-      });
-    } catch (e) {
-      print('Fetch episodes error for ${podcast.title}: $e');
-      return [];
-    }
+      } finally {
+        cancel.cancel();
+      }
+    });
   }
 }
