@@ -11,6 +11,16 @@ final subscribedPodcastsProvider = StreamProvider<List<Podcast>>((ref) {
   return ref.watch(podcastRepositoryProvider).watchSubscriptions();
 });
 
-final podcastEpisodesProvider = FutureProvider.family<List<PodcastEpisode>, Podcast>((ref, podcast) async {
-  return ref.watch(podcastRepositoryProvider).fetchEpisodes(podcast);
+final podcastEpisodesProvider = StreamProvider.autoDispose.family<List<PodcastEpisode>, Podcast>((ref, podcast) async* {
+  final repo = ref.watch(podcastRepositoryProvider);
+  final recent = await repo.fetchEpisodes(podcast, limit: 15);
+  yield recent;
+  if (recent.length == 15) {
+    try {
+      final archive = await repo.fetchEpisodes(podcast);
+      if (archive.length > recent.length) yield archive;
+    } catch (_) {
+      // The recent episodes remain playable if the archive transfer fails.
+    }
+  }
 });
