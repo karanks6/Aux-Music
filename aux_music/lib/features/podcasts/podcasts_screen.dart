@@ -9,6 +9,7 @@ import '../../core/providers/podcast_providers.dart';
 import '../../core/playback/playback_providers.dart';
 import '../../data/models/track.dart';
 import '../../data/models/podcast.dart';
+import '../../data/repositories/featured_podcasts.dart';
 
 // ── Podcast Category Providers ──────────────────────────────────────────────
 
@@ -23,43 +24,20 @@ class PodcastShelfData {
 final _podcastShelvesProvider = StreamProvider<List<PodcastShelfData>>((ref) async* {
   final repo = ref.watch(podcastRepositoryProvider);
 
-  Future<List<Track>> getEpisodesForQuery(String query,
-      {int limit = 1, int episodesPerPodcast = 1}) async {
-    final pods = await repo.searchPodcasts(query, limit: limit);
-    final feeds = await Future.wait(pods.map(repo.fetchEpisodes));
-    final seenUrls = <String>{};
-    return [
-      for (var i = 0; i < pods.length; i++)
-        for (final episode in feeds[i].where((ep) => seenUrls.add(ep.streamUrl)).take(episodesPerPodcast))
-          episode.toTrack(podcastTitle: pods[i].title, podcastAuthor: pods[i].author),
-    ];
+  Future<List<Track>> preview(Podcast show) async {
+    try {
+      final episodes = await repo.fetchEpisodes(show, limit: 15);
+      return [for (final ep in episodes) ep.toTrack(podcastTitle: show.title, podcastAuthor: show.author)];
+    } catch (_) {
+      // Keep other publishers available when a single feed is unreachable.
+      return [];
+    }
   }
 
-  // 1. Latest Hindi Content Episodes (Explicitly requested by user)
-  final hindiNames = [
-    'The Ranveer Show',
-    'Figuring Out Raj Shamani',
-    'WTF is Nikhil Kamath',
-    'The BarberShop Shantanu',
-    'Prakhar Ke Pravachan',
-    'Maha Bharat Dhruv Rathee',
-    'Bollywood Besharams',
-    'Khandaan Bollywood',
-    'Mahabharat Complete Saga',
-    'Jaani Ki Kahaani',
-    'Big Story Hindi',
-  ];
-  hindiNames.shuffle();
-  
-  // 2. Requested Popular Channels as individual categories
-  final popularChannels = [
-    'Prakhar Ke Pravachan',
-    'The Ranveer Show',
-    'Figuring Out Raj Shamani',
-    'WTF is Nikhil Kamath',
-    'The Joe Rogan Experience'
-  ];
-
+  final popularTitles = {
+    'Prakhar Ke Pravachan', 'The Ranveer Show', 'Figuring Out with Raj Shamani',
+    'WTF is with Nikhil Kamath', 'The Joe Rogan Experience',
+  };
   // 3. Some Dynamic Podcast Album Shelves
   final categories = [
     {'title': 'Top Tech Podcasts', 'query': 'technology'},
@@ -82,19 +60,23 @@ final _podcastShelvesProvider = StreamProvider<List<PodcastShelfData>>((ref) asy
   epCategories.shuffle();
   final selectedEpCategories = epCategories.take(1).toList(); 
 
+  final previews = {for (final show in featuredPodcasts) show: preview(show)};
   final pending = <Future<PodcastShelfData>>[
-    Future.wait(hindiNames.map((name) => getEpisodesForQuery(name, episodesPerPodcast: 2)))
+    Future.wait(previews.entries.where((entry) => entry.key.title != 'The Joe Rogan Experience')
+        .map((entry) async => (await entry.value).take(2)))
         .then((feeds) => PodcastShelfData(title: 'Latest Episodes (Hindi)', isEpisodes: true,
             items: (feeds.expand((feed) => feed).toList()..shuffle()).take(20).toList())),
-    for (final channel in popularChannels)
-      getEpisodesForQuery(channel, episodesPerPodcast: 15).then((episodes) =>
-          PodcastShelfData(title: channel, isEpisodes: true, items: episodes)),
+    for (final entry in previews.entries.where((entry) => popularTitles.contains(entry.key.title)))
+      entry.value.then((episodes) => PodcastShelfData(title: entry.key.title, isEpisodes: true, items: episodes)),
     for (final category in selectedCategories)
       repo.searchPodcasts(category['query']!).then((pods) =>
           PodcastShelfData(title: category['title']!, isEpisodes: false, items: pods)),
     for (final category in selectedEpCategories)
-      getEpisodesForQuery(category['query']!, limit: 6).then((episodes) =>
-          PodcastShelfData(title: category['title']!, isEpisodes: true, items: episodes)),
+      repo.searchPodcasts(category['query']!, limit: 6).then((shows) async {
+        final episodes = await Future.wait(shows.map(preview));
+        return PodcastShelfData(title: category['title']!, isEpisodes: true,
+            items: [for (final feed in episodes) ...feed.take(1)]);
+      }),
   ];
 
   // Publish each completed shelf immediately, retaining its editorial position.
@@ -158,6 +140,15 @@ class PodcastsScreen extends ConsumerWidget {
             // Local RSS subscriptions
             _buildLocalSubscriptionsSection(context, subscriptions, ref),
 
+            SliverToBoxAdapter(child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(padding: const EdgeInsets.all(AuxSpacing.lg),
+                    child: Text('Featured podcasts', style: AuxTypography.titleMd.copyWith(color: context.colors.paper))),
+                SizedBox(height: 200, child: _buildPodcastShelf(context, podcasts: featuredPodcasts)),
+              ],
+            )),
+
             // Dynamic Shelves
             shelvesAsync.when(
               loading: () => SliverToBoxAdapter(
@@ -183,6 +174,12 @@ class PodcastsScreen extends ConsumerWidget {
                 ),
               ),
               data: (shelves) {
+                if (shelves.isEmpty) {
+                  return SliverToBoxAdapter(child: Column(children: [
+                    const Text('Unable to load episode previews.'),
+                    TextButton(onPressed: () => ref.invalidate(_podcastShelvesProvider), child: const Text('Retry')),
+                  ]));
+                }
                 return SliverList(
                   delegate: SliverChildBuilderDelegate(
                     (context, index) {
