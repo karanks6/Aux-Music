@@ -15,6 +15,11 @@ class _UnusedDatabase extends Fake implements AuxDatabase {}
 
 class _DelayedDirectory extends Fake implements PodcastRepository {
   final slowShows = Completer<List<Podcast>>();
+  @override
+  Future<List<PodcastEpisode>> fetchEpisodes(Podcast podcast, {int? limit}) async {
+    await slowShows.future;
+    return [];
+  }
 
   @override
   Future<List<Podcast>> searchPodcasts(String term, {int limit = 10}) async {
@@ -40,6 +45,7 @@ void main() {
       subscribedPodcastsProvider.overrideWith((_) => Stream.value([])),
     ], child: const MaterialApp(home: PodcastsScreen())));
     await tester.pumpAndSettle();
+    expect(find.text('Featured podcasts'), findsOneWidget);
     expect(find.text('Available show'), findsWidgets);
     expect(find.byTooltip('Search podcasts'), findsOneWidget);
     directory.slowShows.complete([]);
