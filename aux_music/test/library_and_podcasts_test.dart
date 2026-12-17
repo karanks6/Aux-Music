@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:ffi';
 import 'dart:io';
 
 import 'package:aux_music/data/local/database.dart';
 import 'package:aux_music/data/adapters/adapter_aggregator.dart';
 import 'package:aux_music/data/models/track.dart';
+import 'package:aux_music/data/models/podcast.dart';
 import 'package:aux_music/data/repositories/library_repository.dart';
 import 'package:aux_music/data/repositories/podcast_repository.dart';
 import 'package:aux_music/services/download_manager.dart';
@@ -122,6 +124,32 @@ void main() {
     await manager.deleteDownload(song.id);
     expect(await File(record.localPath).exists(), isFalse);
     expect(await library.getDownload(song.id), isNull);
+  });
+
+  test('a playable preview arrives before the RSS archive finishes', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    final finish = Completer<void>();
+    addTearDown(() async {
+      finish.complete();
+      await server.close(force: true);
+    });
+    server.listen((req) async {
+      req.response.bufferOutput = false;
+      req.response.write('<rss xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd"><channel>'
+          '<item><title>Trailer</title></item>'
+          '<item><title>First</title><itunes:duration>01:xx</itunes:duration>'
+          '<enclosure url="/first.mp3"/></item>\n');
+      await req.response.flush();
+      await finish.future;
+      await req.response.close();
+    });
+    final url = 'http://127.0.0.1:${server.port}/feed';
+    final show = Podcast(id: url, feedUrl: url, title: 'Show', author: 'Host', description: '');
+    final result = await PodcastRepository(db).fetchEpisodes(show, limit: 1)
+        .timeout(const Duration(seconds: 3));
+    expect(result.single.title, 'First');
+    expect(result.single.streamUrl, 'http://127.0.0.1:${server.port}/first.mp3');
+    expect(result.single.durationMs, 0);
   });
 
   test('podcast subscription, RSS episode duration and publication date',
