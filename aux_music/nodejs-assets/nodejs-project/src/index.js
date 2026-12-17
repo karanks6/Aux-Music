@@ -140,6 +140,25 @@ fastify.get('/search', async (request, reply) => {
   return { data: deduplicateTracks(tracks), count: tracks.length };
 });
 
+// Look up shows through the embedded runtime's DNS resolver on Android.
+fastify.get('/podcasts/shows', async (request, reply) => {
+  const { q, limit } = request.query;
+  if (typeof q !== 'string' || !q.trim()) {
+    return reply.code(400).send({ error: 'A show query is required.' });
+  }
+  try {
+    const response = await axios.get('https://itunes.apple.com/search', {
+      params: { term: q.trim(), entity: 'podcast', limit: Math.max(1, Math.min(Number(limit) || 10, 50)) },
+      timeout: 8000,
+    });
+    if (!Array.isArray(response.data?.results)) throw new Error('Invalid directory response');
+    return { results: response.data.results };
+  } catch (error) {
+    request.log.warn({ message: error.message }, 'Podcast directory lookup failed');
+    return reply.code(502).send({ error: 'Podcast directory unavailable.' });
+  }
+});
+
 /**
  * GET /search/podcasts?q=&limit=20
  * Searches for podcast episodes specifically from YouTube Music.
