@@ -26,7 +26,10 @@ class PodcastDetailScreen extends ConsumerWidget {
       body: episodes.when(
         loading: () => const Center(child: CircularProgressIndicator(color: AuxColors.ember)),
         error: (e, _) => Center(
-          child: Text('Failed to load episodes', style: AuxTypography.body.copyWith(color: context.colors.paperMuted)),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Text('Couldn’t reach this podcast feed.', style: AuxTypography.body.copyWith(color: context.colors.paperMuted)),
+            TextButton(onPressed: () => ref.invalidate(podcastEpisodesProvider(podcast)), child: const Text('Retry')),
+          ]),
         ),
         data: (eps) {
           if (eps.isEmpty) {
