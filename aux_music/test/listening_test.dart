@@ -6,6 +6,7 @@ import 'package:aux_music/data/local/database.dart';
 import 'package:aux_music/data/models/track.dart';
 import 'package:aux_music/data/repositories/listening_history.dart';
 import 'package:aux_music/features/analytics/analytics_screen.dart';
+import 'package:aux_music/features/analytics/weekly_plays_chart.dart';
 import 'package:aux_music/services/listening_meter.dart';
 import 'package:audio_service/audio_service.dart';
 import 'package:drift/native.dart';
@@ -127,7 +128,7 @@ void main() {
     expect(recap.topArtist, 'sol');
     expect(recap.artists['sol'], 5);
     expect(recap.artists['echo'], 3);
-    expect(recap.weekdays[now.weekday - 1], 6);
+    expect(playsByDate([day, short, another, legacy])[calendarDay(now)], 6);
     expect(recap.totalPlays, 6);
     expect(recap.total, 12605000);
   });
@@ -177,6 +178,44 @@ void main() {
     expect(current.plays, 1);
   });
 
+  testWidgets('each week has independent daily counts, including empty weeks',
+      (tester) async {
+    final today = DateTime.now();
+    String friday(int weeksAgo) => calendarDay(DateTime(today.year, today.month,
+        today.day - today.weekday + DateTime.friday - weeksAgo * 7));
+    await tester.pumpWidget(ProviderScope(overrides: [
+      listeningDaysProvider(0).overrideWith((ref) => Stream.value([
+        day.copyWith(day: friday(1), plays: 4),
+        day.copyWith(day: friday(1), trackId: 'two', plays: 2),
+        day.copyWith(day: friday(2), plays: 3),
+        day.copyWith(day: friday(4), plays: 8),
+      ])),
+    ], child: const MaterialApp(home: Scaffold(body: WeeklyPlaysChart()))));
+    await tester.pumpAndSettle();
+    expect(find.text('Week total  ·  0 plays'), findsOneWidget);
+    IconButton weekButton(String label) => tester.widget<IconButton>(
+        find.byWidgetPredicate((w) => w is IconButton && w.tooltip == label));
+    expect(weekButton('Next week').onPressed, isNull);
+    Future<void> navigate(String label, int expected) async {
+      await tester.tap(find.byTooltip(label));
+      await tester.pumpAndSettle();
+      expect(find.text('Week total  ·  $expected plays'), findsOneWidget);
+    }
+    await navigate('Previous week', 6);
+    await tester.tap(find.text('Fri'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining(RegExp(r'^Friday, .*6 plays$')), findsOneWidget);
+    await navigate('Previous week', 3);
+    expect(find.textContaining(RegExp(r'^Friday, .*3 plays$')), findsOneWidget);
+    await navigate('Previous week', 0);
+    await navigate('Previous week', 8);
+    expect(weekButton('Previous week').onPressed, isNull);
+    await navigate('Next week', 0);
+    await navigate('Next week', 3);
+    await navigate('Next week', 6);
+    await navigate('Next week', 0);
+  });
+
   testWidgets('recap switches favorites and period, handles empty history',
       (tester) async {
     const weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
@@ -199,12 +238,17 @@ void main() {
     await tester.pumpAndSettle();
     Text weekdayLabel(String name) =>
         tester.widget<Text>(find.text(name.substring(0, 3)));
-    expect(find.text('$todayName  ·  0 plays'), findsOneWidget);
+    expect(find.textContaining(RegExp('^$todayName, .*0 plays')), findsOneWidget);
     expect(weekdayLabel(todayName).style!.fontWeight, FontWeight.bold);
     expect(weekdayLabel(yesterdayName).style!.fontWeight, FontWeight.normal);
+    if (today.weekday == DateTime.monday) {
+      await tester.tap(find.byTooltip('Previous week'));
+      await tester.pumpAndSettle();
+    }
+    await tester.ensureVisible(find.text(yesterdayName.substring(0, 3)));
     await tester.tap(find.text(yesterdayName.substring(0, 3)));
     await tester.pumpAndSettle();
-    expect(find.text('$yesterdayName  ·  1 play'), findsOneWidget);
+    expect(find.textContaining(RegExp('^$yesterdayName, .*1 play')), findsOneWidget);
     expect(weekdayLabel(yesterdayName).style!.fontWeight, FontWeight.bold);
     expect(weekdayLabel(todayName).style!.fontWeight, FontWeight.normal);
     await tester.drag(find.byType(ListView), const Offset(0, 600));
