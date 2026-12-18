@@ -35,7 +35,34 @@ class _DelayedDirectory extends Fake implements PodcastRepository {
   }
 }
 
+class _MixedDirectory extends Fake implements PodcastRepository {
+  @override
+  Future<List<Podcast>> searchPodcasts(String term, {int limit = 10}) async =>
+      const [Podcast(id: 'directory', title: 'Show', author: 'Host', description: '',
+          feedUrl: 'https://example.invalid/feed')];
+
+  @override
+  Future<List<PodcastEpisode>> fetchEpisodes(Podcast podcast, {int? limit}) async =>
+      podcast.id == 'directory' ? [
+        const PodcastEpisode(id: 'episode', podcastId: 'directory',
+            title: 'Bottom shelf episode', description: '',
+            streamUrl: 'https://example.invalid/one.mp3', durationMs: 60000),
+      ] : [];
+}
+
 void main() {
+  testWidgets('the last episode shelf renders below the show shelves', (tester) async {
+    await tester.pumpWidget(ProviderScope(overrides: [
+      podcastRepositoryProvider.overrideWithValue(_MixedDirectory()),
+      subscribedPodcastsProvider.overrideWith((_) => Stream.value([])),
+    ], child: const MaterialApp(home: PodcastsScreen())));
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -1400));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('Bottom shelf episode'), findsOneWidget);
+  });
+
   testWidgets(
       'the first podcast shelf appears while other requests are pending',
       (tester) async {
