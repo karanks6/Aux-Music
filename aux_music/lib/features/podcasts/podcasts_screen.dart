@@ -13,15 +13,27 @@ import '../../data/repositories/featured_podcasts.dart';
 
 // ── Podcast Category Providers ──────────────────────────────────────────────
 
-class PodcastShelfData {
+sealed class _PodcastShelf {
+  const _PodcastShelf(this.title);
   final String title;
-  final bool isEpisodes;
-  final List<dynamic> items; // List<Podcast> or List<Track>
-  
-  PodcastShelfData({required this.title, required this.isEpisodes, required this.items});
+  bool get isEmpty;
 }
 
-final _podcastShelvesProvider = StreamProvider<List<PodcastShelfData>>((ref) async* {
+class _Episodes extends _PodcastShelf {
+  const _Episodes(super.title, this.tracks);
+  final List<Track> tracks;
+  @override
+  bool get isEmpty => tracks.isEmpty;
+}
+
+class _Shows extends _PodcastShelf {
+  const _Shows(super.title, this.podcasts);
+  final List<Podcast> podcasts;
+  @override
+  bool get isEmpty => podcasts.isEmpty;
+}
+
+final _podcastShelvesProvider = StreamProvider<List<_PodcastShelf>>((ref) async* {
   final repo = ref.watch(podcastRepositoryProvider);
 
   Future<List<Track>> preview(Podcast show) async {
@@ -61,33 +73,34 @@ final _podcastShelvesProvider = StreamProvider<List<PodcastShelfData>>((ref) asy
   final selectedEpCategories = epCategories.take(1).toList(); 
 
   final previews = {for (final show in featuredPodcasts) show: preview(show)};
-  final pending = <Future<PodcastShelfData>>[
+  final pending = <Future<_PodcastShelf>>[
     Future.wait(previews.entries.where((entry) => entry.key.title != 'The Joe Rogan Experience')
         .map((entry) async => (await entry.value).take(2)))
-        .then((feeds) => PodcastShelfData(title: 'Latest Episodes (Hindi)', isEpisodes: true,
-            items: (feeds.expand((feed) => feed).toList()..shuffle()).take(20).toList())),
+        .then((feeds) => _Episodes('Latest Episodes (Hindi)',
+            (feeds.expand((feed) => feed).toList()..shuffle()).take(20).toList())),
     for (final entry in previews.entries.where((entry) => popularTitles.contains(entry.key.title)))
-      entry.value.then((episodes) => PodcastShelfData(title: entry.key.title, isEpisodes: true, items: episodes)),
+      entry.value.then((episodes) => _Episodes(entry.key.title, episodes)),
     for (final category in selectedCategories)
       repo.searchPodcasts(category['query']!).then((pods) =>
-          PodcastShelfData(title: category['title']!, isEpisodes: false, items: pods)),
+          _Shows(category['title']!, pods)),
     for (final category in selectedEpCategories)
       repo.searchPodcasts(category['query']!, limit: 6).then((shows) async {
         final episodes = await Future.wait(shows.map(preview));
-        return PodcastShelfData(title: category['title']!, isEpisodes: true,
-            items: [for (final feed in episodes) ...feed.take(1)]);
+        return _Episodes(category['title']!, [
+          for (final feed in episodes) if (feed.isNotEmpty) feed.first,
+        ]);
       }),
   ];
 
   // Publish each completed shelf immediately, retaining its editorial position.
-  final shelves = List<PodcastShelfData?>.filled(pending.length, null);
+  final shelves = List<_PodcastShelf?>.filled(pending.length, null);
   final completions = pending.indexed.map((entry) async => (entry.$1, await entry.$2));
   var hasResults = false;
   await for (final (index, shelf) in Stream.fromFutures(completions)) {
-    if (shelf.items.isEmpty) continue;
+    if (shelf.isEmpty) continue;
     hasResults = true;
     shelves[index] = shelf;
-    yield shelves.whereType<PodcastShelfData>().toList();
+    yield shelves.whereType<_PodcastShelf>().toList();
   }
   if (!hasResults) yield [];
 
@@ -105,9 +118,7 @@ class PodcastsScreen extends ConsumerWidget {
       body: RefreshIndicator(
         color: AuxColors.ember,
         backgroundColor: context.colors.inkRaised,
-        onRefresh: () async {
-          await ref.refresh(_podcastShelvesProvider.future);
-        },
+        onRefresh: () => ref.refresh(_podcastShelvesProvider.future),
         child: CustomScrollView(
           slivers: [
             SliverToBoxAdapter(
@@ -198,9 +209,11 @@ class PodcastsScreen extends ConsumerWidget {
                           ),
                           SizedBox(
                             height: 200,
-                            child: shelf.isEpisodes
-                                ? _TrackShelf(tracks: shelf.items as List<Track>)
-                                : _buildPodcastShelf(context, podcasts: shelf.items as List<Podcast>),
+                            child: switch (shelf) {
+                              _Episodes(:final tracks) => _TrackShelf(tracks: tracks),
+                              _Shows(:final podcasts) =>
+                                _buildPodcastShelf(context, podcasts: podcasts),
+                            },
                           ),
                         ],
                       );
@@ -278,8 +291,8 @@ class PodcastsScreen extends ConsumerWidget {
                                   end: Alignment.bottomCenter,
                                   colors: [
                                     Colors.transparent,
-                                    Colors.black.withOpacity(0.1),
-                                    Colors.black.withOpacity(0.9),
+                                    Colors.black.withValues(alpha: 0.1),
+                                    Colors.black.withValues(alpha: 0.9),
                                   ],
                                   stops: const [0.0, 0.5, 1.0],
                                 ),
@@ -398,8 +411,8 @@ class PodcastsScreen extends ConsumerWidget {
                       end: Alignment.bottomCenter,
                       colors: [
                         Colors.transparent,
-                        Colors.black.withOpacity(0.1),
-                        Colors.black.withOpacity(0.9),
+                        Colors.black.withValues(alpha: 0.1),
+                        Colors.black.withValues(alpha: 0.9),
                       ],
                       stops: const [0.0, 0.5, 1.0],
                     ),
@@ -511,8 +524,8 @@ class _TrackShelf extends ConsumerWidget {
                       end: Alignment.bottomCenter,
                       colors: [
                         Colors.transparent,
-                        Colors.black.withOpacity(0.1),
-                        Colors.black.withOpacity(0.9),
+                        Colors.black.withValues(alpha: 0.1),
+                        Colors.black.withValues(alpha: 0.9),
                       ],
                       stops: const [0.0, 0.5, 1.0],
                     ),
