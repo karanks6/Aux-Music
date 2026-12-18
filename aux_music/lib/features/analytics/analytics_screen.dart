@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/providers/listening_providers.dart';
 import '../../core/theme/app_colors.dart';
 import '../../data/local/database.dart';
+import 'weekly_plays_chart.dart';
 
 class ListeningRecap {
   ListeningRecap(List<ListeningDay> rows) {
@@ -26,7 +27,6 @@ class ListeningRecap {
           artistHighlights[artist] = row;
         }
       }
-      weekdays[DateTime.parse(row.day).weekday - 1] += row.plays;
       days.add(row.day);
     }
   }
@@ -37,7 +37,6 @@ class ListeningRecap {
   final artists = <String, int>{};
   final details = <String, ListeningDay>{};
   final days = <String>{};
-  final weekdays = List.filled(7, 0);
   final artistHighlights = <String, ListeningDay>{};
 
   List<String> _rank(Map<String, int> counts) => counts.keys.toList()
@@ -61,70 +60,6 @@ String _duration(int ms) {
 }
 
 String _plays(int count) => '$count ${count == 1 ? 'play' : 'plays'}';
-
-class _WeekdayChart extends StatefulWidget {
-  const _WeekdayChart(this.times);
-  final List<int> times;
-
-  @override
-  State<_WeekdayChart> createState() => _WeekdayChartState();
-}
-
-class _WeekdayChartState extends State<_WeekdayChart> {
-  static const names = [
-    'Monday',
-    'Tuesday',
-    'Wednesday',
-    'Thursday',
-    'Friday',
-    'Saturday',
-    'Sunday'
-  ];
-  int? selected;
-
-  @override
-  Widget build(BuildContext context) {
-    final peak = widget.times.reduce((a, b) => a > b ? a : b);
-    final day = selected ?? (DateTime.now().weekday - 1);
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text('Plays by weekday',
-          style: Theme.of(context).textTheme.headlineSmall),
-      Text('${names[day]}  ·  ${_plays(widget.times[day])}'),
-      const SizedBox(height: 12),
-      Row(children: [
-        for (var i = 0; i < names.length; i++)
-          Expanded(
-              child: Semantics(
-                  button: true,
-                  selected: day == i,
-                  label: '${names[i]}, ${_plays(widget.times[i])}',
-                  child: InkWell(
-                      onTap: () => setState(() => selected = i),
-                      child: Column(children: [
-                        SizedBox(
-                            height: 80,
-                            child: Align(
-                                alignment: Alignment.bottomCenter,
-                                child: Container(
-                                    width: 20,
-                                    height: 2 + 78 * widget.times[i] / peak,
-                                    decoration: BoxDecoration(
-                                        color: day == i
-                                            ? AuxColors.ember
-                                            : AuxColors.ember
-                                                .withValues(alpha: .55),
-                                        borderRadius:
-                                            BorderRadius.circular(5))))),
-                        Text(names[i].substring(0, 3),
-                            style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                              color: day == i ? AuxColors.ember : context.colors.paperMuted,
-                              fontWeight: day == i ? FontWeight.bold : FontWeight.normal,
-                            )),
-                      ])))),
-      ]),
-    ]);
-  }
-}
 
 class AnalyticsScreen extends ConsumerStatefulWidget {
   const AnalyticsScreen({super.key});
@@ -180,6 +115,10 @@ class _AnalyticsState extends ConsumerState<AnalyticsScreen> {
                       const Text(
                           'Play a song to start your recap for this period.',
                           textAlign: TextAlign.center),
+                      if (period != 0) ...[
+                        const SizedBox(height: 28),
+                        const WeeklyPlaysChart(),
+                      ],
                     ]));
               }
               final recap = ListeningRecap(rows);
@@ -290,7 +229,7 @@ class _AnalyticsState extends ConsumerState<AnalyticsScreen> {
                                     ])),
                           ])),
                       const SizedBox(height: 28),
-                      _WeekdayChart(recap.weekdays),
+                      const WeeklyPlaysChart(),
                       const SizedBox(height: 28),
                       Text('Top five songs',
                           style: Theme.of(context).textTheme.headlineSmall),
