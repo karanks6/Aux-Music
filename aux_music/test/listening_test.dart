@@ -193,6 +193,7 @@ void main() {
     ], child: const MaterialApp(home: Scaffold(body: WeeklyPlaysChart()))));
     await tester.pumpAndSettle();
     expect(find.text('Week total  ·  0 plays'), findsOneWidget);
+    expect(find.text('6 fewer plays (100%) vs previous week'), findsOneWidget);
     IconButton weekButton(String label) => tester.widget<IconButton>(
         find.byWidgetPredicate((w) => w is IconButton && w.tooltip == label));
     expect(weekButton('Next week').onPressed, isNull);
@@ -202,18 +203,62 @@ void main() {
       expect(find.text('Week total  ·  $expected plays'), findsOneWidget);
     }
     await navigate('Previous week', 6);
+    expect(find.text('3 more plays (100%) vs previous week'), findsOneWidget);
     await tester.tap(find.text('Fri'));
     await tester.pumpAndSettle();
     expect(find.textContaining(RegExp(r'^Friday, .*6 plays$')), findsOneWidget);
     await navigate('Previous week', 3);
+    expect(find.text('3 more plays vs previous week'), findsOneWidget);
     expect(find.textContaining(RegExp(r'^Friday, .*3 plays$')), findsOneWidget);
     await navigate('Previous week', 0);
     await navigate('Previous week', 8);
+    expect(find.text('First recorded week'), findsOneWidget);
     expect(weekButton('Previous week').onPressed, isNull);
     await navigate('Next week', 0);
     await navigate('Next week', 3);
     await navigate('Next week', 6);
     await navigate('Next week', 0);
+  });
+
+  testWidgets('swipes change one week within bounds and update the comparison',
+      (tester) async {
+    final today = DateTime.now();
+    String monday(int weeksAgo) => calendarDay(DateTime(today.year, today.month,
+        today.day - today.weekday + 1 - weeksAgo * 7));
+    await tester.pumpWidget(ProviderScope(overrides: [
+      listeningDaysProvider(0).overrideWith((ref) => Stream.value([
+        day.copyWith(day: monday(0), plays: 38),
+        day.copyWith(day: monday(1), plays: 29),
+        day.copyWith(day: monday(2), plays: 30),
+        day.copyWith(day: monday(3), plays: 30),
+      ])),
+    ], child: const MaterialApp(home: Scaffold(body: WeeklyPlaysChart()))));
+    await tester.pumpAndSettle();
+
+    final label = find.text('Wed');
+    final total = find.text('Week total  ·  38 plays');
+    expect(tester.getBottomLeft(total).dy, lessThan(tester.getTopLeft(label).dy));
+    expect(tester.getTopLeft(find.byTooltip('Previous week')).dy,
+        greaterThan(tester.getBottomLeft(label).dy));
+    expect(find.text('9 more plays (31%) vs previous week'), findsOneWidget);
+    Future<void> swipe(double dx, int expected) async {
+      await tester.drag(label, Offset(dx, 0));
+      await tester.pumpAndSettle();
+      expect(find.text('Week total  ·  $expected plays'), findsOneWidget);
+    }
+
+    await swipe(-140, 38);
+    await swipe(140, 29);
+    expect(find.text('1 fewer play (3%) vs previous week'), findsOneWidget);
+    await swipe(140, 30);
+    expect(find.text('Same as previous week'), findsOneWidget);
+    await swipe(140, 30);
+    await swipe(140, 30);
+    expect(find.text('First recorded week'), findsOneWidget);
+    await swipe(-140, 30);
+    await swipe(-140, 29);
+    await swipe(-140, 38);
+    expect(find.text('9 more plays (31%) vs previous week'), findsOneWidget);
   });
 
   testWidgets('recap switches favorites and period, handles empty history',
@@ -242,6 +287,7 @@ void main() {
     expect(weekdayLabel(todayName).style!.fontWeight, FontWeight.bold);
     expect(weekdayLabel(yesterdayName).style!.fontWeight, FontWeight.normal);
     if (today.weekday == DateTime.monday) {
+      await tester.ensureVisible(find.byTooltip('Previous week'));
       await tester.tap(find.byTooltip('Previous week'));
       await tester.pumpAndSettle();
     }
