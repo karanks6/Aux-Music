@@ -121,14 +121,6 @@ module.exports = {
     }
   },
 
-  async searchPodcasts(query, { limit = 20 } = {}) {
-    const yt = await getInnertube();
-    const finalQuery = query.toLowerCase().includes('podcast') ? query : `${query} podcast`;
-    const results = await yt.music.search(finalQuery, { type: 'video' });
-    return getTracksFromResult(results).map(parseTrack).filter(Boolean).slice(0, limit);
-  },
-
-
   async trending({ genre, language, limit = 20 } = {}) {
     try {
       const yt = await getInnertube();
