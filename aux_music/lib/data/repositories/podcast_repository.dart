@@ -14,11 +14,14 @@ import '../local/database.dart';
 class _PodcastCache<T> {
   final _entries = <String, ({DateTime expires, Future<T> value})>{};
 
+  void remove(String key) => _entries.remove(key);
+
   Future<T> get(String key, Future<T> Function() load) {
     final now = DateTime.now();
     final existing = _entries[key];
-    if (existing != null && existing.expires.isAfter(now))
+    if (existing != null && existing.expires.isAfter(now)) {
       return existing.value;
+    }
     if (_entries.length >= 64) _entries.remove(_entries.keys.first);
     final value = load();
     _entries[key] =
@@ -164,39 +167,56 @@ class PodcastRepository {
   // ── Cache ────────────────────────────────────────────────────────
   final _searchCache = _PodcastCache<List<Podcast>>();
   final _episodeCache = _PodcastCache<List<PodcastEpisode>>();
-  final _videoSearchCache = _PodcastCache<List<Track>>();
+  final _episodeSearchCache = _PodcastCache<List<Track>>();
 
-  // ── iTunes API Search ────────────────────────────────────────────
+  // Use the same podcast-only directory when the embedded service is offline
+  // or a device still has the old video-search backend installed.
+  Future<List<Map<String, dynamic>>> _directory(String term, int limit,
+      {required bool episodes}) async {
+    List? results(dynamic data) {
+      final body = data is String ? jsonDecode(data) : data;
+      return body is Map && body['results'] is List
+          ? body['results'] as List
+          : null;
+    }
+
+    List? rows;
+    try {
+      final path = episodes ? '/search/podcasts' : '/podcasts/shows';
+      final response = await _dio.get('${Env.bffUrl}$path',
+          queryParameters: {'q': term, 'limit': limit});
+      rows = results(response.data);
+    } on DioException {
+      // Fall through to a direct lookup.
+    } on FormatException {
+      // Invalid local response.
+    }
+    if (rows == null) {
+      final response =
+          await _dio.get('https://itunes.apple.com/search', queryParameters: {
+        'term': term,
+        'media': 'podcast',
+        'entity': episodes ? 'podcastEpisode' : 'podcast',
+        'limit': limit,
+      });
+      rows = results(response.data);
+    }
+    if (rows == null) throw const FormatException('Invalid podcast response');
+    return rows.whereType<Map<String, dynamic>>().toList();
+  }
 
   Future<List<Podcast>> searchPodcasts(String term, {int limit = 10}) async {
-    final cacheKey = '$term-$limit';
+    final query = term.trim();
+    if (query.isEmpty) return [];
     try {
-      return await _searchCache.get(cacheKey, () async {
-        late Response<dynamic> response;
-        try {
-          response = await _dio.get('${Env.bffUrl}/podcasts/shows',
-              queryParameters: {'q': term, 'limit': limit});
-        } on DioException {
-          response = await _dio.get('https://itunes.apple.com/search',
-              queryParameters: {'term': term, 'entity': 'podcast', 'limit': limit});
-        }
-
-        Map<String, dynamic> json;
-        if (response.data is Map<String, dynamic>) {
-          json = response.data;
-        } else if (response.data is String) {
-          json = jsonDecode(response.data);
-        } else {
-          json = {};
-        }
-
-        final results = json['results'] as List<dynamic>? ?? [];
-
+      return await _searchCache.get('${query.toLowerCase()}-$limit', () async {
+        final rows = await _directory(query, limit, episodes: false);
         final podcasts = <Podcast>[];
-        for (final r in results) {
-          final feedUrl = r['feedUrl'] as String?;
-          if (feedUrl == null) continue;
-
+        for (final r in rows) {
+          final feedUrl = r['feedUrl'];
+          if (r['kind'] != 'podcast' || feedUrl is! String || feedUrl.isEmpty) {
+            continue;
+          }
           podcasts.add(Podcast(
             id: feedUrl,
             title: r['collectionName'] as String? ?? 'Unknown Podcast',
@@ -209,21 +229,78 @@ class PodcastRepository {
         }
         return podcasts;
       });
-    } catch (e) {
-      print('iTunes search error for $term: $e');
+    } catch (_) {
       return [];
     }
   }
 
-  Future<List<Track>> searchYoutubePodcasts(String term, {int limit = 20}) {
+  static final _musicGenre = RegExp(r'^music( |$)', caseSensitive: false);
+
+  Future<List<Track>> searchEpisodes(String term, {int limit = 20}) {
     final query = term.trim();
     if (query.isEmpty) return Future.value([]);
-    return _videoSearchCache.get('${query.toLowerCase()}-$limit', () async {
-      final response = await _dio.get('${Env.bffUrl}/search/podcasts',
-          queryParameters: {'q': query, 'limit': limit});
-      final data = response.data['data'] as List;
-      return data.cast<Map<String, dynamic>>().map(Track.fromJson).toList();
+    return _episodeSearchCache.get('${query.toLowerCase()}-$limit', () async {
+      final rows = await _directory(query, limit, episodes: true);
+      final tracks = <Track>[];
+      final seen = <String>{};
+      for (final row in rows) {
+        if (row['kind'] != 'podcast-episode' ||
+            row['episodeContentType'] != 'audio') {
+          continue;
+        }
+        final genres = row['genres'];
+        if (genres is List &&
+            genres.any((genre) {
+              if (genre is Map && genre['id']?.toString() == '1310') {
+                return true;
+              }
+              final name = genre is Map ? genre['name'] : genre;
+              return name is String && _musicGenre.hasMatch(name.trim());
+            })) {
+          continue;
+        }
+        final title = row['trackName'];
+        final show = row['collectionName'];
+        final url = row['episodeUrl'];
+        if (title is! String ||
+            title.trim().isEmpty ||
+            show is! String ||
+            show.trim().isEmpty ||
+            url is! String) {
+          continue;
+        }
+        final uri = Uri.tryParse(url);
+        if (uri == null ||
+            uri.host.isEmpty ||
+            !(uri.isScheme('https') || uri.isScheme('http'))) {
+          continue;
+        }
+        final id = 'podcast:${row['trackId'] ?? url}';
+        if (!seen.add(id)) continue;
+        final artwork = row['artworkUrl600'] ?? row['artworkUrl160'];
+        final duration = row['trackTimeMillis'];
+        final episode = PodcastEpisode(
+          id: id,
+          podcastId: (row['feedUrl'] ?? row['collectionId'] ?? show).toString(),
+          title: title,
+          description: '',
+          streamUrl: url,
+          durationMs: duration is int && duration > 0 ? duration : 0,
+          artworkUrl: artwork is String ? artwork : null,
+        );
+        tracks.add(episode.toTrack(podcastTitle: show, podcastAuthor: show));
+        if (tracks.length == limit) break;
+      }
+      return tracks;
     });
+  }
+
+  static const previewLimit = 15;
+
+  void clearFeaturedPreviews(Iterable<Podcast> shows) {
+    for (final show in shows) {
+      _episodeCache.remove('${show.feedUrl}|$previewLimit');
+    }
   }
 
   Future<List<PodcastEpisode>> fetchEpisodes(Podcast podcast, {int? limit}) {
@@ -232,21 +309,29 @@ class PodcastRepository {
       final cancel = CancelToken();
       try {
         final response = await _dio.get<ResponseBody>(podcast.feedUrl,
-            options: Options(responseType: ResponseType.stream), cancelToken: cancel);
-        final items = response.data!.stream.cast<List<int>>()
+            options: Options(responseType: ResponseType.stream),
+            cancelToken: cancel);
+        final items = response.data!.stream
+            .cast<List<int>>()
             .transform(const Utf8Decoder(allowMalformed: true))
-            .toXmlEvents().normalizeEvents()
+            .toXmlEvents()
+            .normalizeEvents()
             .selectSubtreeEvents((event) => event.name == 'item')
-            .toXmlNodes().expand((nodes) => nodes.whereType<XmlElement>());
+            .toXmlNodes()
+            .expand((nodes) => nodes.whereType<XmlElement>());
         final episodes = <PodcastEpisode>[];
         await for (final item in items) {
           final url = item.getElement('enclosure')?.getAttribute('url')?.trim();
           if (url == null || url.isEmpty) continue;
           final streamUrl = Uri.parse(podcast.feedUrl).resolve(url);
-          if (!streamUrl.isScheme('https') && !streamUrl.isScheme('http')) continue;
+          if (!streamUrl.isScheme('https') && !streamUrl.isScheme('http')) {
+            continue;
+          }
           final duration = item.getElement('itunes:duration')?.innerText.trim();
           final parts = duration?.split(':').map(int.tryParse).toList();
-          final seconds = parts != null && parts.length <= 3 && parts.every((n) => n != null && n >= 0)
+          final seconds = parts != null &&
+                  parts.length <= 3 &&
+                  parts.every((n) => n != null && n >= 0)
               ? parts.fold<int>(0, (total, n) => total * 60 + n!)
               : 0;
           episodes.add(PodcastEpisode(
@@ -257,7 +342,8 @@ class PodcastRepository {
             streamUrl: streamUrl.toString(),
             publishedAt: _episodeDate(item.getElement('pubDate')?.innerText),
             durationMs: seconds * 1000,
-            artworkUrl: item.getElement('itunes:image')?.getAttribute('href') ?? podcast.artworkUrl,
+            artworkUrl: item.getElement('itunes:image')?.getAttribute('href') ??
+                podcast.artworkUrl,
           ));
           if (episodes.length == limit) break;
         }
