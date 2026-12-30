@@ -4,6 +4,7 @@ import 'package:aux_music/core/providers/podcast_providers.dart';
 import 'package:aux_music/data/local/database.dart';
 import 'package:aux_music/data/models/podcast.dart';
 import 'package:aux_music/data/repositories/podcast_repository.dart';
+import 'package:aux_music/data/repositories/featured_podcasts.dart';
 import 'package:aux_music/features/podcasts/podcast_search_screen.dart';
 import 'package:aux_music/features/podcasts/podcasts_screen.dart';
 import 'package:dio/dio.dart';
@@ -16,7 +17,8 @@ class _UnusedDatabase extends Fake implements AuxDatabase {}
 class _DelayedDirectory extends Fake implements PodcastRepository {
   final slowShows = Completer<List<Podcast>>();
   @override
-  Future<List<PodcastEpisode>> fetchEpisodes(Podcast podcast, {int? limit}) async {
+  Future<List<PodcastEpisode>> fetchEpisodes(Podcast podcast,
+      {int? limit}) async {
     await slowShows.future;
     return [];
   }
@@ -38,20 +40,148 @@ class _DelayedDirectory extends Fake implements PodcastRepository {
 class _MixedDirectory extends Fake implements PodcastRepository {
   @override
   Future<List<Podcast>> searchPodcasts(String term, {int limit = 10}) async =>
-      const [Podcast(id: 'directory', title: 'Show', author: 'Host', description: '',
-          feedUrl: 'https://example.invalid/feed')];
+      const [
+        Podcast(
+            id: 'directory',
+            title: 'Show',
+            author: 'Host',
+            description: '',
+            feedUrl: 'https://example.invalid/feed')
+      ];
 
   @override
-  Future<List<PodcastEpisode>> fetchEpisodes(Podcast podcast, {int? limit}) async =>
-      podcast.id == 'directory' ? [
-        const PodcastEpisode(id: 'episode', podcastId: 'directory',
-            title: 'Bottom shelf episode', description: '',
-            streamUrl: 'https://example.invalid/one.mp3', durationMs: 60000),
-      ] : [];
+  Future<List<PodcastEpisode>> fetchEpisodes(Podcast podcast,
+          {int? limit}) async =>
+      podcast.id == 'directory'
+          ? [
+              const PodcastEpisode(
+                  id: 'episode',
+                  podcastId: 'directory',
+                  title: 'Bottom shelf episode',
+                  description: '',
+                  streamUrl: 'https://example.invalid/one.mp3',
+                  durationMs: 60000),
+            ]
+          : [];
 }
 
+class _DatedDirectory extends Fake implements PodcastRepository {
+  final calls = <String, int>{};
+
+  @override
+  Future<List<Podcast>> searchPodcasts(String term, {int limit = 10}) async =>
+      [];
+
+  @override
+  Future<List<PodcastEpisode>> fetchEpisodes(Podcast podcast,
+      {int? limit}) async {
+    calls.update(podcast.id, (n) => n + 1, ifAbsent: () => 1);
+    PodcastEpisode episode(int? day) => PodcastEpisode(
+          id: '${podcast.id}-$day',
+          podcastId: podcast.id,
+          title: 'Episode $day',
+          description: '',
+          durationMs: 1000,
+          streamUrl: 'https://example.invalid/$day.mp3',
+          publishedAt: day == null ? null : DateTime.utc(2025, 1, day),
+        );
+    return switch (featuredPodcasts.indexOf(podcast)) {
+      0 => [episode(null), episode(1)],
+      1 => [episode(2)],
+      2 => [
+          episode(1),
+          episode(5),
+          episode(1).copyWith(publishedAt: DateTime.utc(2999))
+        ],
+      3 => throw StateError('publisher unavailable'),
+      _ => [episode(null)],
+    };
+  }
+}
+
+Map<String, dynamic> _episode(String title) => {
+      'trackId': 123,
+      'trackName': title,
+      'collectionName': 'Science talk',
+      'kind': 'podcast-episode',
+      'episodeContentType': 'audio',
+      'episodeUrl': 'https://example.invalid/episode.mp3',
+    };
+
 void main() {
-  testWidgets('the last episode shelf renders below the show shelves', (tester) async {
+  testWidgets(
+      'featured covers are high resolution and newest releases lead both shelves',
+      (tester) async {
+    final repo = _DatedDirectory();
+    await tester.pumpWidget(ProviderScope(overrides: [
+      podcastRepositoryProvider.overrideWithValue(repo),
+      subscribedPodcastsProvider.overrideWith((_) => Stream.value([])),
+    ], child: const MaterialApp(home: PodcastsScreen())));
+    await tester.pumpAndSettle();
+    final shelf = find.byType(ListView).first;
+    final titles = tester
+        .widgetList<Text>(
+            find.descendant(of: shelf, matching: find.byType(Text)))
+        .map((t) => t.data)
+        .toList();
+    expect(titles.first, featuredPodcasts[2].title);
+    expect(titles[2], featuredPodcasts[1].title);
+    expect(titles[4], featuredPodcasts.first.title);
+    expect(
+        featuredPodcasts.every((p) => p.artworkUrl!.endsWith('/600x600bb.jpg')),
+        isTrue);
+    final latest = find.byType(ListView).at(1);
+    expect(
+        tester
+            .widgetList<Text>(
+                find.descendant(of: latest, matching: find.byType(Text)))
+            .first
+            .data,
+        'Episode 5');
+    expect(repo.calls.length, featuredPodcasts.length);
+    expect(repo.calls.values, everyElement(1));
+  });
+
+  test('an old video backend falls back to podcast audio only', () async {
+    final client = Dio();
+    addTearDown(client.close);
+    client.interceptors.add(InterceptorsWrapper(onRequest: (options, handler) {
+      if (options.path.endsWith('/search/podcasts')) {
+        handler.resolve(Response(requestOptions: options, data: {
+          'data': [
+            {'sourceId': 'youtube_music', 'title': 'Song'}
+          ]
+        }));
+        return;
+      }
+      expect(options.queryParameters['media'], 'podcast');
+      expect(options.queryParameters['entity'], 'podcastEpisode');
+      handler.resolve(Response(requestOptions: options, data: {
+        'results': [
+          {..._episode('Song'), 'kind': 'song'},
+          {..._episode('Music video'), 'episodeContentType': 'video'},
+          {
+            ..._episode('DJ mix'),
+            'genres': [
+              {'name': 'Music'}
+            ]
+          },
+          {..._episode('No audio'), 'episodeUrl': ''},
+          _episode('Interview'),
+          _episode('Duplicate'),
+        ],
+      }));
+    }));
+    final repo = PodcastRepository(_UnusedDatabase(), client: client);
+    final track = (await repo.searchEpisodes('science')).single;
+    expect(track.title, 'Interview');
+    expect(track.id, 'podcast:123');
+    expect(track.sourceId, 'podcast');
+    expect(track.streamUrl, 'https://example.invalid/episode.mp3');
+  });
+
+  testWidgets('the last episode shelf renders below the show shelves',
+      (tester) async {
     await tester.pumpWidget(ProviderScope(overrides: [
       podcastRepositoryProvider.overrideWithValue(_MixedDirectory()),
       subscribedPodcastsProvider.overrideWith((_) => Stream.value([])),
@@ -92,13 +222,9 @@ void main() {
       requests.add(query);
       await (pending[query] = Completer<void>()).future;
       handler.resolve(Response(requestOptions: options, data: {
-        'data': [
-          {
-            'id': 'youtube_music:$query',
-            'title': '$query episode',
-            'artistName': 'QA',
-            'sourceId': 'youtube_music'
-          }
+        'results': [
+          {..._episode('song'), 'kind': 'song'},
+          _episode('$query episode'),
         ]
       }));
     }));
@@ -126,6 +252,7 @@ void main() {
     pending['history']!.complete();
     await tester.pumpAndSettle();
     expect(find.text('history episode'), findsOneWidget);
+    expect(find.text('song'), findsNothing);
     pending['science']!.complete();
     await tester.pumpAndSettle();
     expect(find.text('science episode'), findsNothing);
