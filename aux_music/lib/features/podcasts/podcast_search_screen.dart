@@ -11,7 +11,7 @@ import '../../core/playback/playback_providers.dart';
 import '../../data/models/track.dart';
 
 final podcastSearchProvider = FutureProvider.autoDispose.family<List<Track>, String>(
-    (ref, query) => ref.watch(podcastRepositoryProvider).searchYoutubePodcasts(query));
+    (ref, query) => ref.watch(podcastRepositoryProvider).searchEpisodes(query));
 
 class PodcastSearchScreen extends ConsumerStatefulWidget {
   const PodcastSearchScreen({super.key});
@@ -71,7 +71,7 @@ class _PodcastSearchScreenState extends ConsumerState<PodcastSearchScreen> {
           focusNode: _focusNode,
           style: AuxTypography.body.copyWith(color: context.colors.paper),
           decoration: InputDecoration(
-            hintText: 'Search Podcasts on YouTube...',
+            hintText: 'Search podcast episodes',
             hintStyle: AuxTypography.body.copyWith(color: context.colors.paperMuted),
             border: InputBorder.none,
           ),
@@ -100,9 +100,9 @@ class _PodcastSearchScreenState extends ConsumerState<PodcastSearchScreen> {
               loading: () => const Center(
                 child: CircularProgressIndicator(color: AuxColors.ember),
               ),
-              error: (e, st) => Center(
+              error: (_, __) => Center(
                 child: Text(
-                  'Search failed.\n$e',
+                  'Couldn’t load podcast episodes. Try again.',
                   style: AuxTypography.body.copyWith(color: context.colors.paperMuted),
                   textAlign: TextAlign.center,
                 ),
