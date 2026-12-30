@@ -140,47 +140,33 @@ fastify.get('/search', async (request, reply) => {
   return { data: deduplicateTracks(tracks), count: tracks.length };
 });
 
-// Look up shows through the embedded runtime's DNS resolver on Android.
-fastify.get('/podcasts/shows', async (request, reply) => {
-  const { q, limit } = request.query;
-  if (typeof q !== 'string' || !q.trim()) {
-    return reply.code(400).send({ error: 'A show query is required.' });
-  }
-  try {
-    const response = await axios.get('https://itunes.apple.com/search', {
-      params: { term: q.trim(), entity: 'podcast', limit: Math.max(1, Math.min(Number(limit) || 10, 50)) },
-      timeout: 8000,
-    });
-    if (!Array.isArray(response.data?.results)) throw new Error('Invalid directory response');
-    return { results: response.data.results };
-  } catch (error) {
-    request.log.warn({ message: error.message }, 'Podcast directory lookup failed');
-    return reply.code(502).send({ error: 'Podcast directory unavailable.' });
-  }
-});
+// Use the embedded DNS resolver for podcast directory requests on Android.
+function podcastDirectory(entity, defaultLimit) {
+  return async (request, reply) => {
+    const { q, limit } = request.query;
+    if (typeof q !== 'string' || !q.trim()) {
+      return reply.code(400).send({ error: 'A podcast query is required.' });
+    }
+    try {
+      const response = await axios.get('https://itunes.apple.com/search', {
+        params: { term: q.trim(), media: 'podcast', entity,
+          limit: Math.max(1, Math.min(Number(limit) || defaultLimit, 50)) },
+        timeout: 8000,
+      });
+      if (!Array.isArray(response.data?.results)) throw new Error('Invalid directory response');
+      const results = response.data.results.filter(item => entity === 'podcast'
+        ? item?.kind === 'podcast' && item.feedUrl
+        : item?.kind === 'podcast-episode' && item.episodeContentType === 'audio' && item.episodeUrl);
+      return { results };
+    } catch (error) {
+      request.log.warn({ message: error.message }, 'Podcast directory lookup failed');
+      return reply.code(502).send({ error: 'Podcast directory unavailable.' });
+    }
+  };
+}
 
-/**
- * GET /search/podcasts?q=&limit=20
- * Searches for podcast episodes specifically from YouTube Music.
- */
-fastify.get('/search/podcasts', async (request, reply) => {
-  const { q, limit = '20' } = request.query;
-
-  if (typeof q !== 'string' || !q.trim()) {
-    return reply.status(400).send({ error: 'Query parameter "q" is required.' });
-  }
-
-  const limitNum = Math.max(1, Math.min(parseInt(limit, 10) || 20, 50));
-
-  try {
-    const results = await youtubeMusicAdapter.searchPodcasts(q.trim(), { limit: limitNum });
-    const data = deduplicateTracks(results);
-    return { data, count: data.length };
-  } catch (err) {
-    fastify.log.error(err);
-    return reply.status(502).send({ error: 'Failed to search podcasts.' });
-  }
-});
+fastify.get('/podcasts/shows', podcastDirectory('podcast', 10));
+fastify.get('/search/podcasts', podcastDirectory('podcastEpisode', 20));
 
 /**
  * GET /recommendations/home
