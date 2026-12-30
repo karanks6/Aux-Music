@@ -10,6 +10,7 @@ import '../../core/playback/playback_providers.dart';
 import '../../data/models/track.dart';
 import '../../data/models/podcast.dart';
 import '../../data/repositories/featured_podcasts.dart';
+import '../../data/repositories/podcast_repository.dart';
 
 // ── Podcast Category Providers ──────────────────────────────────────────────
 
@@ -33,18 +34,51 @@ class _Shows extends _PodcastShelf {
   bool get isEmpty => podcasts.isEmpty;
 }
 
-final _podcastShelvesProvider = StreamProvider<List<_PodcastShelf>>((ref) async* {
-  final repo = ref.watch(podcastRepositoryProvider);
+int _newestFirst(DateTime? a, DateTime? b) {
+  if (a == null) return b == null ? 0 : 1;
+  return b == null ? -1 : b.compareTo(a);
+}
 
-  Future<List<Track>> preview(Podcast show) async {
-    try {
-      final episodes = await repo.fetchEpisodes(show, limit: 15);
-      return [for (final ep in episodes) ep.toTrack(podcastTitle: show.title, podcastAuthor: show.author)];
-    } catch (_) {
-      // Keep other publishers available when a single feed is unreachable.
-      return [];
-    }
+Future<List<PodcastEpisode>> _preview(PodcastRepository repo, Podcast show) async {
+  try {
+    final episodes = await repo.fetchEpisodes(show, limit: PodcastRepository.previewLimit);
+    final now = DateTime.now();
+    // Some feeds pin an old trailer or list scheduled releases first.
+    return episodes.where((ep) => ep.publishedAt?.isAfter(now) != true).toList()
+      ..sort((a, b) => _newestFirst(a.publishedAt, b.publishedAt));
+  } catch (_) {
+    return [];
   }
+}
+
+final _featuredPreviews = Provider.autoDispose((ref) {
+  final repo = ref.watch(podcastRepositoryProvider);
+  return {for (final show in featuredPodcasts) show: _preview(repo, show)};
+});
+
+// Reuse the shelf requests and keep undated or unreachable shows at the end.
+final _rankedFeatured = StreamProvider.autoDispose<List<Podcast>>((ref) async* {
+  final previews = ref.watch(_featuredPreviews);
+  final releases = <Podcast, DateTime>{};
+  final results = previews.entries.map((entry) async =>
+      (entry.key, (await entry.value).firstOrNull?.publishedAt));
+  await for (final (show, date) in Stream.fromFutures(results)) {
+    if (date == null) continue;
+    releases[show] = date;
+    final ranked = featuredPodcasts.toList()..sort((a, b) {
+      final byDate = _newestFirst(releases[a], releases[b]);
+      return byDate != 0 ? byDate : featuredPodcasts.indexOf(a).compareTo(featuredPodcasts.indexOf(b));
+    });
+    yield ranked;
+  }
+  if (releases.isEmpty) yield featuredPodcasts;
+});
+
+final _podcastShelvesProvider = StreamProvider.autoDispose<List<_PodcastShelf>>((ref) async* {
+  final repo = ref.watch(podcastRepositoryProvider);
+  final previews = ref.watch(_featuredPreviews);
+  Track track(PodcastEpisode ep, Podcast show) =>
+      ep.toTrack(podcastTitle: show.title, podcastAuthor: show.author);
 
   final popularTitles = {
     'Prakhar Ke Pravachan', 'The Ranveer Show', 'Figuring Out with Raj Shamani',
@@ -72,22 +106,34 @@ final _podcastShelvesProvider = StreamProvider<List<_PodcastShelf>>((ref) async*
   epCategories.shuffle();
   final selectedEpCategories = epCategories.take(1).toList(); 
 
-  final previews = {for (final show in featuredPodcasts) show: preview(show)};
+  Future<_Episodes> latestHindi() async {
+    final feeds = await Future.wait(previews.entries
+        .where((entry) => entry.key.title != 'The Joe Rogan Experience')
+        .map((entry) async => (await entry.value)
+            .where((ep) => ep.publishedAt != null)
+            .take(2)
+            .map((ep) => (ep, entry.key))));
+    final latest = feeds.expand((feed) => feed).toList()
+      ..sort((a, b) => _newestFirst(a.$1.publishedAt, b.$1.publishedAt));
+    return _Episodes('Latest Episodes (Hindi)', [
+      for (final (ep, show) in latest.take(20)) track(ep, show),
+    ]);
+  }
+
   final pending = <Future<_PodcastShelf>>[
-    Future.wait(previews.entries.where((entry) => entry.key.title != 'The Joe Rogan Experience')
-        .map((entry) async => (await entry.value).take(2)))
-        .then((feeds) => _Episodes('Latest Episodes (Hindi)',
-            (feeds.expand((feed) => feed).toList()..shuffle()).take(20).toList())),
+    latestHindi(),
     for (final entry in previews.entries.where((entry) => popularTitles.contains(entry.key.title)))
-      entry.value.then((episodes) => _Episodes(entry.key.title, episodes)),
+      entry.value.then((episodes) => _Episodes(entry.key.title, [
+        for (final ep in episodes) track(ep, entry.key),
+      ])),
     for (final category in selectedCategories)
       repo.searchPodcasts(category['query']!).then((pods) =>
           _Shows(category['title']!, pods)),
     for (final category in selectedEpCategories)
       repo.searchPodcasts(category['query']!, limit: 6).then((shows) async {
-        final episodes = await Future.wait(shows.map(preview));
+        final episodes = await Future.wait(shows.map((show) => _preview(repo, show)));
         return _Episodes(category['title']!, [
-          for (final feed in episodes) if (feed.isNotEmpty) feed.first,
+          for (final (i, feed) in episodes.indexed) if (feed.isNotEmpty) track(feed.first, shows[i]),
         ]);
       }),
   ];
@@ -113,12 +159,17 @@ class PodcastsScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final subscriptions = ref.watch(subscribedPodcastsProvider);
     final shelvesAsync = ref.watch(_podcastShelvesProvider);
+    final featured = ref.watch(_rankedFeatured).valueOrNull ?? featuredPodcasts;
 
     return Scaffold(
       body: RefreshIndicator(
         color: AuxColors.ember,
         backgroundColor: context.colors.inkRaised,
-        onRefresh: () => ref.refresh(_podcastShelvesProvider.future),
+        onRefresh: () {
+          ref.read(podcastRepositoryProvider).clearFeaturedPreviews(featuredPodcasts);
+          ref.invalidate(_featuredPreviews);
+          return ref.read(_podcastShelvesProvider.future);
+        },
         child: CustomScrollView(
           slivers: [
             SliverToBoxAdapter(
@@ -156,7 +207,7 @@ class PodcastsScreen extends ConsumerWidget {
               children: [
                 Padding(padding: const EdgeInsets.all(AuxSpacing.lg),
                     child: Text('Featured podcasts', style: AuxTypography.titleMd.copyWith(color: context.colors.paper))),
-                SizedBox(height: 200, child: _buildPodcastShelf(context, podcasts: featuredPodcasts)),
+                SizedBox(height: 200, child: _buildPodcastShelf(context, podcasts: featured)),
               ],
             )),
 
@@ -188,7 +239,7 @@ class PodcastsScreen extends ConsumerWidget {
                 if (shelves.isEmpty) {
                   return SliverToBoxAdapter(child: Column(children: [
                     const Text('Unable to load episode previews.'),
-                    TextButton(onPressed: () => ref.invalidate(_podcastShelvesProvider), child: const Text('Retry')),
+                    TextButton(onPressed: () => ref.invalidate(_featuredPreviews), child: const Text('Retry')),
                   ]));
                 }
                 return SliverList(
