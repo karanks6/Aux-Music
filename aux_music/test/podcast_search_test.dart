@@ -1,16 +1,32 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 
+import 'package:aux_music/core/playback/playback_providers.dart';
 import 'package:aux_music/core/providers/podcast_providers.dart';
+import 'package:aux_music/core/router/app_router.dart';
 import 'package:aux_music/data/local/database.dart';
 import 'package:aux_music/data/models/podcast.dart';
+import 'package:aux_music/data/models/track.dart';
 import 'package:aux_music/data/repositories/podcast_repository.dart';
 import 'package:aux_music/data/repositories/featured_podcasts.dart';
 import 'package:aux_music/features/podcasts/podcast_search_screen.dart';
 import 'package:aux_music/features/podcasts/podcasts_screen.dart';
+import 'package:aux_music/services/audio_handler.dart';
+import 'package:aux_music/services/playback_resume.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+
+class _Player extends Fake implements AuxAudioHandler {
+  Track? selected;
+
+  @override
+  Future<void> playTrack(Track track) async {
+    selected = track;
+  }
+}
 
 class _UnusedDatabase extends Fake implements AuxDatabase {}
 
@@ -110,11 +126,126 @@ Map<String, dynamic> _episode(String title) => {
 
 void main() {
   testWidgets(
+      'Continue listening updates, shows remaining time and resumes from See all',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 780);
+    addTearDown(tester.view.reset);
+    // Keep unrelated featured artwork offline while pushing and popping routes.
+    for (final show in featuredPodcasts) {
+      final key = NetworkImage(show.artworkUrl!);
+      final recorder = ui.PictureRecorder();
+      ui.Canvas(recorder);
+      final picture = recorder.endRecording();
+      final image = picture.toImageSync(1, 1);
+      picture.dispose();
+      imageCache.putIfAbsent(
+          key,
+          () => OneFrameImageStreamCompleter(
+              Future.value(ImageInfo(image: image))));
+      addTearDown(() => imageCache.evict(key));
+    }
+    const a = Track(
+        id: 'podcast:a',
+        title: 'First episode',
+        artistName: 'Show A',
+        sourceId: 'podcast',
+        durationMs: 7200000);
+    final b =
+        a.copyWith(id: 'podcast:b', title: 'Second episode', durationMs: 60000);
+    final c =
+        a.copyWith(id: 'podcast:c', title: 'Third episode', durationMs: 0);
+    final player = _Player();
+    final progress = StateProvider<List<EpisodeProgress>>((_) => const []);
+    final router = GoRouter(routes: [
+      GoRoute(path: '/', builder: (_, __) => const PodcastsScreen()),
+      GoRoute(
+          path: AppRoutes.nowPlaying,
+          builder: (_, __) => const Scaffold(body: Text('Player'))),
+    ]);
+    addTearDown(router.dispose);
+    await tester.pumpWidget(ProviderScope(overrides: [
+      audioHandlerProvider.overrideWithValue(player),
+      unfinishedEpisodesProvider.overrideWith((ref) => ref.watch(progress)),
+      podcastRepositoryProvider.overrideWithValue(_DatedDirectory()),
+      subscribedPodcastsProvider
+          .overrideWith((_) => Stream.value([featuredPodcasts.first])),
+    ], child: MaterialApp.router(routerConfig: router)));
+    await tester.pumpAndSettle();
+    expect(find.text('Continue listening'), findsNothing);
+    final ref =
+        ProviderScope.containerOf(tester.element(find.byType(PodcastsScreen)));
+    final controller = ref.read(progress.notifier);
+    controller.state = const [EpisodeProgress(a, Duration(minutes: 30))];
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(find.text('Continue listening')).dy,
+        lessThan(tester.getTopLeft(find.text('My Subscriptions')).dy));
+    expect(find.text('1 hr 30 min left'), findsOneWidget);
+    expect(
+        tester
+            .widget<LinearProgressIndicator>(
+                find.byType(LinearProgressIndicator))
+            .value,
+        .25);
+    expect(find.text('See all'), findsNothing);
+    controller.state = [
+      const EpisodeProgress(a, Duration(minutes: 45)),
+      EpisodeProgress(b, const Duration(seconds: 47)),
+      EpisodeProgress(c, const Duration(minutes: 12)),
+    ];
+    await tester.pumpAndSettle();
+    expect(find.text('1 hr 15 min left'), findsOneWidget);
+    await tester.tap(find.text('See all'));
+    await tester.pumpAndSettle();
+    expect(find.text('13 sec left'), findsWidgets);
+    expect(find.text('12 min played'), findsWidgets);
+    await tester.tap(find.text('Second episode').last);
+    await tester.pumpAndSettle();
+    expect(player.selected, b);
+    expect(find.text('Player'), findsOneWidget);
+    router.pop();
+    controller.state = const [];
+    await tester.pumpAndSettle();
+    expect(find.text('Continue listening'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  test('search and feed episodes share their publisher identifier', () async {
+    final client = Dio();
+    addTearDown(client.close);
+    client.interceptors.add(InterceptorsWrapper(onRequest: (options, handler) {
+      handler.resolve(Response(requestOptions: options, data: {
+        'results': [
+          {
+            ..._episode('Talk'),
+            'episodeGuid': ' episode-7 ',
+            'feedUrl': 'https://example.invalid/feed'
+          }
+        ],
+      }));
+    }));
+    final repo = PodcastRepository(_UnusedDatabase(), client: client);
+    final result = (await repo.searchEpisodes('Talk')).single;
+    const rss = PodcastEpisode(
+        id: 'episode-7',
+        podcastId: 'https://example.invalid/feed',
+        title: 'Talk',
+        description: '',
+        streamUrl: 'https://example.invalid/audio.mp3',
+        durationMs: 0);
+    final track = rss.toTrack(podcastTitle: 'Talk', podcastAuthor: 'Host');
+    expect(result.id, 'podcast:episode-7');
+    expect(track.id, result.id);
+    expect(track.albumId, result.albumId);
+  });
+
+  testWidgets(
       'featured covers are high resolution and newest releases lead both shelves',
       (tester) async {
     final repo = _DatedDirectory();
     await tester.pumpWidget(ProviderScope(overrides: [
       podcastRepositoryProvider.overrideWithValue(repo),
+      unfinishedEpisodesProvider.overrideWith((_) => const []),
       subscribedPodcastsProvider.overrideWith((_) => Stream.value([])),
     ], child: const MaterialApp(home: PodcastsScreen())));
     await tester.pumpAndSettle();
@@ -184,6 +315,7 @@ void main() {
       (tester) async {
     await tester.pumpWidget(ProviderScope(overrides: [
       podcastRepositoryProvider.overrideWithValue(_MixedDirectory()),
+      unfinishedEpisodesProvider.overrideWith((_) => const []),
       subscribedPodcastsProvider.overrideWith((_) => Stream.value([])),
     ], child: const MaterialApp(home: PodcastsScreen())));
     await tester.pumpAndSettle();
@@ -199,6 +331,7 @@ void main() {
     final directory = _DelayedDirectory();
     await tester.pumpWidget(ProviderScope(overrides: [
       podcastRepositoryProvider.overrideWithValue(directory),
+      unfinishedEpisodesProvider.overrideWith((_) => const []),
       subscribedPodcastsProvider.overrideWith((_) => Stream.value([])),
     ], child: const MaterialApp(home: PodcastsScreen())));
     await tester.pumpAndSettle();
