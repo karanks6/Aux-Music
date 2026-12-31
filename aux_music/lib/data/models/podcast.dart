@@ -38,7 +38,7 @@ class PodcastEpisode with _$PodcastEpisode {
   /// Convert a PodcastEpisode into a standard Track for the audio engine
   Track toTrack({required String podcastTitle, required String podcastAuthor}) {
     return Track(
-      id: id,
+      id: id.startsWith('podcast:') ? id : 'podcast:$id',
       title: title,
       artistName: podcastTitle,
       artistId: podcastId,

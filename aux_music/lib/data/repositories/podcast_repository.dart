@@ -275,7 +275,9 @@ class PodcastRepository {
             !(uri.isScheme('https') || uri.isScheme('http'))) {
           continue;
         }
-        final id = 'podcast:${row['trackId'] ?? url}';
+        final guid = row['episodeGuid']?.toString().trim();
+        final id =
+            'podcast:${guid != null && guid.isNotEmpty ? guid : row['trackId'] ?? url}';
         if (!seen.add(id)) continue;
         final artwork = row['artworkUrl600'] ?? row['artworkUrl160'];
         final duration = row['trackTimeMillis'];
@@ -334,8 +336,9 @@ class PodcastRepository {
                   parts.every((n) => n != null && n >= 0)
               ? parts.fold<int>(0, (total, n) => total * 60 + n!)
               : 0;
+          final guid = item.getElement('guid')?.innerText.trim();
           episodes.add(PodcastEpisode(
-            id: item.getElement('guid')?.innerText ?? streamUrl.toString(),
+            id: guid != null && guid.isNotEmpty ? guid : streamUrl.toString(),
             podcastId: podcast.id,
             title: item.getElement('title')?.innerText ?? 'Unknown Episode',
             description: item.getElement('description')?.innerText ?? '',
