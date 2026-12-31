@@ -11,6 +11,7 @@ import '../../data/models/track.dart';
 import '../../data/models/podcast.dart';
 import '../../data/repositories/featured_podcasts.dart';
 import '../../data/repositories/podcast_repository.dart';
+import 'continue_listening.dart';
 
 // ── Podcast Category Providers ──────────────────────────────────────────────
 
@@ -198,6 +199,8 @@ class PodcastsScreen extends ConsumerWidget {
                 ),
               ),
             ),
+
+            const SliverToBoxAdapter(child: ContinueListening()),
 
             // Local RSS subscriptions
             _buildLocalSubscriptionsSection(context, subscriptions, ref),
@@ -525,12 +528,7 @@ class _TrackShelf extends ConsumerWidget {
         return GestureDetector(
           onTap: () {
             final handler = ref.read(audioHandlerProvider);
-            final currentItem = handler.mediaItem.value;
-            final currentTrackId = currentItem?.extras?['trackId'] as String? ?? currentItem?.id;
-            
-            if (currentTrackId != track.id) {
-              handler.playTracks(tracks, startIndex: index);
-            }
+            handler.playTracks(tracks, startIndex: index);
             context.push(AppRoutes.nowPlaying);
           },
           child: Container(
