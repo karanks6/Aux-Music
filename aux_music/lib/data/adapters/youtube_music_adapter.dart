@@ -134,10 +134,11 @@ class YouTubeMusicAdapter implements MusicSourceAdapter {
     return [];
   }
 
-  Future<List<Map<String, dynamic>>> getHomeRecommendations() async {
+  Future<List<Map<String, dynamic>>> getHomeRecommendations({int round = 0}) async {
     try {
       final bffResponse = await dio.Dio().get(
         '${Env.bffUrl}/recommendations/home',
+        queryParameters: {'round': round},
       );
       if (bffResponse.statusCode == 200) {
         final data = bffResponse.data['data'] as List;

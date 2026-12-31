@@ -94,9 +94,9 @@ class MusicAdapterAggregator {
     return searchTracks(artist, limitPerSource: 12);
   }
 
-  Future<List<Map<String, dynamic>>> getHomeRecommendations() async {
+  Future<List<Map<String, dynamic>>> getHomeRecommendations({int round = 0}) async {
     final adapter = _adapters.firstWhere((a) => a is YouTubeMusicAdapter) as YouTubeMusicAdapter;
-    return adapter.getHomeRecommendations();
+    return adapter.getHomeRecommendations(round: round);
   }
 
   /// Resolve stream URL — delegated to the correct adapter by sourceId prefix.
