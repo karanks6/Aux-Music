@@ -133,6 +133,23 @@ void main() {
     expect(recap.total, 12605000);
   });
 
+  test('restoring and continuing a song does not count a new play', () async {
+    final db = AuxDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    final history = ListeningHistory(db);
+    const item = MediaItem(id: 'a', title: 'Song');
+    final before = ListeningMeter(history)..update('u', item);
+    await before.close();
+    final after = ListeningMeter(history);
+    after.update('u', item, active: false);
+    after.update('u', item, continuing: true);
+    after.update('u', item, active: false);
+    after.update('u', item);
+    after.update('u', item, replay: true);
+    await after.close();
+    expect(ListeningRecap(await history.watch('u').first).totalPlays, 2);
+  });
+
   test('count starts and replays once, across pauses and checkpoints', () async {
     final db = AuxDatabase.forTesting(NativeDatabase.memory());
     addTearDown(db.close);
