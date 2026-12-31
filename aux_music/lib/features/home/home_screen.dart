@@ -10,48 +10,142 @@ import '../../data/models/track.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/router/app_router.dart';
 import '../../core/providers/listening_providers.dart';
+import '../../services/auth_service.dart';
+import 'home_rotation.dart';
 
 // ── Dynamic Recommendations Provider ──────────────────────────────────────
 
-final _homeRecommendationsProvider = FutureProvider<List<Map<String, dynamic>>>((ref) async {
+final homeRotationProvider = FutureProvider<HomeRotation>((ref) {
+  final user =
+      ref.watch(authStateProvider.select((auth) => auth.valueOrNull?.uid));
+  return user == null ? Future.value(HomeRotation()) : HomeRotation.load(user);
+});
+
+// Switching tabs replaces the route and its default PageStorage bucket.
+// Keep this bucket with the current account's Home session instead.
+final _homeScrollStorageProvider = Provider((ref) {
+  ref.watch(homeRotationProvider);
+  return PageStorageBucket();
+});
+
+final _homeRecommendationsProvider =
+    FutureProvider<Map<String, List<Track>>>((ref) async {
   final aggregator = ref.read(aggregatorProvider);
-  final now = DateTime.now();
-  final tomorrow = DateTime(now.year, now.month, now.day + 1);
-  final rollover = Timer(tomorrow.difference(now), ref.invalidateSelf);
-  ref.onDispose(rollover.cancel);
-  return aggregator.getHomeRecommendations();
+  final rotation = await ref.watch(homeRotationProvider.future);
+  final shelves = await aggregator
+      .getHomeRecommendations(round: rotation.round)
+      .timeout(const Duration(seconds: 30), onTimeout: () => []);
+  return {
+    for (final shelf in shelves)
+      if ((shelf['tracks'] as List<Track>).isNotEmpty)
+        shelf['title'] as String: shelf['tracks'] as List<Track>,
+  };
 });
 
 final _relatedProvider = FutureProvider.autoDispose
     .family<List<Track>, ({String id, String artist})>((ref, seed) async {
-  return ref.read(aggregatorProvider).relatedMusic(seed.id, seed.artist);
+  return ref
+      .read(aggregatorProvider)
+      .relatedMusic(seed.id, seed.artist)
+      .timeout(const Duration(seconds: 15), onTimeout: () => []);
 });
 
-class HomeScreen extends ConsumerWidget {
+class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends ConsumerState<HomeScreen> {
+  HomeRotation? _rotation;
+
+  @override
+  Widget build(BuildContext context) {
+    final rotation = ref.watch(homeRotationProvider).asData?.value;
+    _rotation = rotation;
     final recommendationsAsync = ref.watch(_homeRecommendationsProvider);
     final taste = ref.watch(tasteProvider);
     final seeds = taste.discoverySeeds;
-    final related = taste.discoveryMix([
-      for (final seed in seeds)
-        ref.watch(_relatedProvider(seed)).valueOrNull ?? <Track>[],
-    ], seeds.map((s) => s.id).toSet());
+    final relatedPools = <String, List<Track>>{};
+    final savedMix = rotation?.displayed('Made for you');
+    var loadingMix = false;
+    if (savedMix == null) {
+      for (final seed in seeds) {
+        final result = ref.watch(_relatedProvider(seed));
+        if (result.isLoading) loadingMix = true;
+        final tracks = result.valueOrNull;
+        relatedPools[seed.id] = tracks != null && tracks.isNotEmpty
+            ? tracks
+            : rotation?.relatedPools[seed.id] ?? [];
+      }
+    }
+    final related = savedMix ??
+        rotation?.select(
+            'Made for you',
+            taste.discoveryMix(
+                relatedPools.values.toList(), relatedPools.keys.toSet(),
+                limit: 75)) ??
+        const <Track>[];
+    // Keep a failed category available without mixing it into other genres.
+    final pools = {
+      ...?rotation?.pools,
+      ...?recommendationsAsync.asData?.value,
+    };
+    final shelves = {
+      if (rotation != null)
+        for (final entry in pools.entries)
+          entry.key: rotation.displayed(entry.key) ??
+              rotation.select(entry.key,
+                  taste.rankShelf(entry.key, entry.value, limit: 75)),
+    };
+    final titles = shelves.keys.toList();
+    // Don't freeze a partial mix or the previous batch shown during a pull.
+    final saveMix = savedMix == null && !loadingMix && related.isNotEmpty;
+    final saveShelves = !recommendationsAsync.isLoading &&
+        shelves.keys.any((key) => rotation?.displayed(key) == null);
+    if (rotation != null && (saveShelves || saveMix)) {
+      final round = rotation.round;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _rotation != rotation || rotation.round != round) {
+          return;
+        }
+        if (saveShelves) rotation.pools.addAll(pools);
+        if (saveMix) {
+          rotation.relatedPools
+            ..clear()
+            ..addAll(relatedPools);
+        }
+        unawaited(rotation.record({
+          if (saveMix) 'Made for you': related,
+          if (saveShelves) ...shelves,
+        }));
+      });
+    }
 
-    return Scaffold(
+    final page = Scaffold(
       body: RefreshIndicator(
         color: AuxColors.ember,
         backgroundColor: context.colors.inkRaised,
         onRefresh: () async {
-          for (final seed in seeds) {
-            ref.invalidate(_relatedProvider(seed));
+          // Rotate cached candidates immediately, even for rows off screen.
+          if (rotation == null) return;
+          setState(rotation.advance);
+          ref.invalidate(_homeScrollStorageProvider);
+          try {
+            await Future.wait<Object>([
+              ref.refresh(_homeRecommendationsProvider.future),
+              for (final seed in seeds)
+                ref.refresh(_relatedProvider(seed).future),
+            ]);
+          } catch (error) {
+            // Failed rows retain their last pool. Other rows update normally.
+            debugPrint('Home refresh failed: $error');
           }
-          ref.invalidate(_homeRecommendationsProvider);
-          await ref.read(_homeRecommendationsProvider.future);
         },
         child: CustomScrollView(
+          key: const PageStorageKey('home'),
+          physics: const AlwaysScrollableScrollPhysics(),
           slivers: [
             // ── Header ───────────────────────────────────────────
             SliverAppBar(
@@ -70,7 +164,8 @@ class HomeScreen extends ConsumerWidget {
               ),
               actions: [
                 IconButton(
-                  icon: const Icon(Icons.bar_chart_rounded, color: AuxColors.ember),
+                  icon: const Icon(Icons.bar_chart_rounded,
+                      color: AuxColors.ember),
                   tooltip: 'Listening analytics',
                   onPressed: () {
                     ref.read(audioHandlerProvider).checkpointListening();
@@ -90,70 +185,79 @@ class HomeScreen extends ConsumerWidget {
             ),
 
             // ── Dynamic Shelves ────────────────────────────────────
-            
+
             if (related.isNotEmpty)
-              SliverToBoxAdapter(child: _buildCategorySection(context, 'Made for you', related)),
-            recommendationsAsync.when(
-              loading: () => SliverList(
+              SliverToBoxAdapter(
+                  child:
+                      _buildCategorySection(context, 'Made for you', related)),
+            if (shelves.isNotEmpty)
+              SliverList(
                 delegate: SliverChildBuilderDelegate(
-                  (context, index) => _buildShimmerSection(context),
-                  childCount: 3,
+                  (context, index) {
+                    final title = titles[index];
+                    return _buildCategorySection(
+                        context, title, shelves[title]!);
+                  },
+                  childCount: titles.length,
                 ),
-              ),
-              error: (e, _) => SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.all(AuxSpacing.xl),
-                  child: Center(
-                    child: Text(
-                      'Temporarily unavailable.',
-                      style: AuxTypography.body.copyWith(color: context.colors.paperMuted),
-                      textAlign: TextAlign.center,
-                    ),
+              )
+            else
+              recommendationsAsync.when(
+                loading: () => SliverList(
+                  delegate: SliverChildBuilderDelegate(
+                    (context, index) => _buildShimmerSection(context),
+                    childCount: 3,
                   ),
                 ),
-              ),
-              data: (shelves) {
-                if (shelves.isEmpty) {
-                  return SliverToBoxAdapter(
-                    child: Padding(
-                      padding: const EdgeInsets.all(AuxSpacing.xl),
-                      child: Center(
-                        child: Text(
-                          'No recommendations found.',
-                          style: AuxTypography.body.copyWith(color: context.colors.paperMuted),
-                        ),
+                error: (e, _) => SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.all(AuxSpacing.xl),
+                    child: Center(
+                      child: Text(
+                        'Temporarily unavailable.',
+                        style: AuxTypography.body
+                            .copyWith(color: context.colors.paperMuted),
+                        textAlign: TextAlign.center,
                       ),
                     ),
-                  );
-                }
-                return SliverList(
-                  delegate: SliverChildBuilderDelegate(
-                    (context, index) {
-                      final shelf = shelves[index];
-                      final title = shelf['title'] as String;
-                      final tracks = shelf['tracks'] as List<Track>;
-                      return _buildCategorySection(context, title, taste.rankShelf(title, tracks));
-                    },
-                    childCount: shelves.length,
                   ),
-                );
-              },
-            ),
+                ),
+                data: (_) => SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.all(AuxSpacing.xl),
+                    child: Center(
+                      child: Text(
+                        'No recommendations found.',
+                        style: AuxTypography.body
+                            .copyWith(color: context.colors.paperMuted),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
 
             const SliverToBoxAdapter(child: SizedBox(height: AuxSpacing.xxxl)),
           ],
         ),
       ),
     );
+    return PageStorage(
+      bucket: ref.watch(_homeScrollStorageProvider),
+      child: page,
+    );
   }
 
-  Widget _buildCategorySection(BuildContext context, String title, List<Track> tracks) {
+  Widget _buildCategorySection(
+      BuildContext context, String title, List<Track> tracks) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(
-            AuxSpacing.lg, AuxSpacing.xl, AuxSpacing.lg, AuxSpacing.md,
+            AuxSpacing.lg,
+            AuxSpacing.xl,
+            AuxSpacing.lg,
+            AuxSpacing.md,
           ),
           child: Text(
             title,
@@ -162,7 +266,8 @@ class HomeScreen extends ConsumerWidget {
         ),
         SizedBox(
           height: 200,
-          child: _TrackShelf(tracks: tracks),
+          child: _TrackShelf(
+              key: PageStorageKey((title, _rotation?.round)), tracks: tracks),
         ),
       ],
     );
@@ -174,7 +279,10 @@ class HomeScreen extends ConsumerWidget {
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(
-            AuxSpacing.lg, AuxSpacing.xl, AuxSpacing.lg, AuxSpacing.md,
+            AuxSpacing.lg,
+            AuxSpacing.xl,
+            AuxSpacing.lg,
+            AuxSpacing.md,
           ),
           child: Container(
             width: 150,
@@ -214,7 +322,7 @@ class HomeScreen extends ConsumerWidget {
 // ── Track Shelf ───────────────────────────────────────────────────────────
 
 class _TrackShelf extends ConsumerWidget {
-  const _TrackShelf({required this.tracks});
+  const _TrackShelf({super.key, required this.tracks});
   final List<Track> tracks;
 
   @override
@@ -238,8 +346,9 @@ class _TrackShelf extends ConsumerWidget {
           onTap: () {
             final handler = ref.read(audioHandlerProvider);
             final currentItem = handler.mediaItem.value;
-            final currentTrackId = currentItem?.extras?['trackId'] as String? ?? currentItem?.id;
-            
+            final currentTrackId =
+                currentItem?.extras?['trackId'] as String? ?? currentItem?.id;
+
             if (currentTrackId != track.id) {
               handler.playTracks(tracks, startIndex: index);
             }
@@ -262,7 +371,8 @@ class _TrackShelf extends ConsumerWidget {
                       ? Image.network(
                           track.artworkUrl!,
                           fit: BoxFit.cover,
-                          errorBuilder: (context, error, stackTrace) => const Center(
+                          errorBuilder: (context, error, stackTrace) =>
+                              const Center(
                             child: Icon(
                               Icons.music_note_rounded,
                               color: Colors.white54,
@@ -287,8 +397,8 @@ class _TrackShelf extends ConsumerWidget {
                       end: Alignment.bottomCenter,
                       colors: [
                         Colors.transparent,
-                        Colors.black.withOpacity(0.1),
-                        Colors.black.withOpacity(0.9),
+                        Colors.black.withValues(alpha: 0.1),
+                        Colors.black.withValues(alpha: 0.9),
                       ],
                       stops: const [0.0, 0.5, 1.0],
                     ),

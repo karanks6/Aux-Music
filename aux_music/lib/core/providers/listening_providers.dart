@@ -79,7 +79,8 @@ class MusicTaste {
     ];
   }
 
-  List<Track> discoveryMix(List<List<Track>> pools, Set<String> seedIds) {
+  List<Track> discoveryMix(List<List<Track>> pools, Set<String> seedIds,
+      {int limit = 25}) {
     final candidates = <Track>[];
     final longest = pools.fold(0, (n, pool) => math.max(n, pool.length));
     for (var i = 0; i < longest; i++) {
@@ -89,13 +90,14 @@ class MusicTaste {
         }
       }
     }
-    return rank(candidates).take(25).toList();
+    return rank(candidates).take(limit).toList();
   }
 
-  List<Track> rankShelf(String title, Iterable<Track> candidates) {
+  List<Track> rankShelf(String title, Iterable<Track> candidates,
+      {int limit = 25}) {
     final ids = <String>{};
     final pool = candidates.where((t) => ids.add(t.id)).toList();
-    if (_tracks.isEmpty) return pool.take(25).toList();
+    if (_tracks.isEmpty) return pool.take(limit).toList();
     final chart = title == 'Global Hits' || title == 'Trending Today';
     final scores = <String, double>{};
     final credits = <String, Set<String>>{};
@@ -115,9 +117,9 @@ class MusicTaste {
     // Charts retain source rank bands. Genre shelves can draw from the full
     // themed playlist, including songs beyond its first screen.
     final bandSize = chart ? 5 : math.max(1, pool.length);
-    for (var start = 0; start < pool.length && result.length < 25; start += bandSize) {
+    for (var start = 0; start < pool.length && result.length < limit; start += bandSize) {
       final remaining = pool.sublist(start, math.min(start + bandSize, pool.length));
-      while (remaining.isNotEmpty && result.length < 25) {
+      while (remaining.isNotEmpty && result.length < limit) {
         final discoverySlot = !chart && result.length % 4 == 3;
         double score(Track track) {
           final repeat = credits[track.id]!.any(previousArtists.contains);
