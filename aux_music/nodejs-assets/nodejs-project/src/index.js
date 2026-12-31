@@ -174,7 +174,8 @@ fastify.get('/search/podcasts', podcastDirectory('podcastEpisode', 20));
  */
 fastify.get('/recommendations/home', async (request, reply) => {
   try {
-    const shelves = await youtubeMusicAdapter.getHomeRecommendations();
+    const round = Number(request.query.round);
+    const shelves = await youtubeMusicAdapter.getHomeRecommendations(round);
     return { data: shelves };
   } catch (err) {
     fastify.log.error(err);

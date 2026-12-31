@@ -4,6 +4,7 @@ const { resolveStreamUrl: _resolveStream, getInnertube } = require('./stream_res
 
 // Cache to prevent needing a full API call during fallback
 const metadataCache = new Map();
+let homeRequest = 0;
 
 function parseTrack(song) {
   if (!song || (!song.id && !song.video_id)) return null;
@@ -165,7 +166,11 @@ module.exports = {
     }
   },
 
-  async getHomeRecommendations() {
+  async getHomeRecommendations(requestedRound) {
+    // Flutter persists the rotation across restarts of the embedded server.
+    // Older clients without a round still rotate on each request.
+    const round = Number.isSafeInteger(requestedRound) && requestedRound >= 0 &&
+      requestedRound <= 1000000000 ? requestedRound : homeRequest++;
     const yt = await getInnertube();
     const categories = [
       { title: 'Bollywood Hits', playlist: 'Bollywood Hitlist', theme: /bollywood|hindi film/i, fallback: 'popular Bollywood film songs' },
@@ -184,7 +189,10 @@ module.exports = {
       const results = await yt.music.search(category.playlist, { type: 'playlist' });
       const matches = (results.contents || []).flatMap(shelf => shelf.contents || []).filter(item =>
         item.item_type === 'playlist' && item.id && category.theme.test(item.title));
-      return (matches.find(item => /^(VL)?RDCLAK/.test(item.id)) || matches[0])?.id;
+      const curated = matches.filter(item => /^(VL)?RDCLAK/.test(item.id));
+      const ids = [...new Set((curated.length ? curated : matches).map(item => item.id))];
+      // Give Home three batches of 25 before changing the genre playlist.
+      return ids.length ? ids[Math.floor(round / 3) % ids.length] : undefined;
     }
 
     async function fetchCategory(category) {
@@ -193,9 +201,15 @@ module.exports = {
         const id = await playlistId(category);
         if (id) {
           const page = await yt.music.getPlaylist(id);
-          tracks = page.items.slice(0, 75).map(parseTrack).filter(Boolean);
+          // Include deeper cuts on long playlists without changing chart IDs.
+          const items = page.items;
+          const offset = items.length > 75 ? (round * 25) % items.length : 0;
+          const window = items.slice(offset, offset + 75);
+          if (offset && window.length < 75) window.push(...items.slice(0, 75 - window.length));
+          tracks = window.map(parseTrack).filter(Boolean);
           const artists = new Set(tracks.map(track => track.artistName));
-          if (tracks.length && (category.chartId || artists.size >= 5)) {
+          const enoughChoices = !round || new Set(tracks.map(track => track.id)).size >= 50;
+          if (tracks.length && (category.chartId || (artists.size >= 5 && enoughChoices))) {
             return { title: category.title, tracks };
           }
         }
@@ -203,7 +217,8 @@ module.exports = {
         console.warn('[YouTube Music] Playlist lookup failed for', category.title, error.message);
       }
       try {
-        const result = await yt.music.search(category.fallback, { type: 'song' });
+        const query = [category.fallback, 'new ' + category.fallback, category.fallback + ' this month'][round % 3];
+        const result = await yt.music.search(query, { type: 'song' });
         const songs = getTracksFromResult(result).slice(0, 75).map(parseTrack).filter(Boolean);
         // Spread a narrow playlist across the other relevant search results.
         const blended = [];
