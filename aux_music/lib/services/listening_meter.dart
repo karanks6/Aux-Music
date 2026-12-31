@@ -18,7 +18,10 @@ class ListeningMeter {
   Timer? _checkpoint;
 
   void update(String? user, MediaItem? item,
-      {Object? source, bool active = true, bool replay = false}) {
+      {Object? source,
+      bool active = true,
+      bool replay = false,
+      bool continuing = false}) {
     if (user == null || item?.id.startsWith('podcast:') == true) item = null;
     source = item == null ? null : source ?? item;
     final changed = !identical(source, _source) || user != _user || replay;
@@ -28,6 +31,7 @@ class ListeningMeter {
     _checkpoint?.cancel();
     _elapsed.stop();
     if (changed) _counted = false;
+    if (continuing && !replay) _counted = true;
     _source = source;
     _user = user;
     _item = item;

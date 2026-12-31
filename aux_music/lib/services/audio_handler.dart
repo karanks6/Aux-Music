@@ -1,4 +1,8 @@
 import 'dart:async';
+import 'dart:math' as math;
+import 'package:flutter/widgets.dart' show AppLifecycleListener, AppLifecycleState, debugPrint;
+import 'playback_resume.dart';
+import 'playback_interruptions.dart';
 import '../core/providers/listening_providers.dart';
 import 'auth_service.dart';
 import 'listening_meter.dart';
@@ -31,9 +35,12 @@ class AuxAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   final MusicAdapterAggregator _aggregator;
   final LibraryRepository _library;
 
-  AuxAudioHandler(this._ref, this._aggregator, this._library) {
+  AuxAudioHandler(this._ref, this._aggregator, this._library,
+      {AudioPlayer? player, PlaybackResumeStore? resumeStore})
+      : _resumeStore = resumeStore ?? PlaybackResumeStore() {
     _equalizer = AndroidEqualizer();
-    _player = AudioPlayer(
+    _player = player ?? AudioPlayer(
+      handleInterruptions: !Platform.isAndroid,
       audioLoadConfiguration: const AudioLoadConfiguration(
         androidLoadControl: AndroidLoadControl(
           minBufferDuration: Duration(seconds: 30),
@@ -44,8 +51,18 @@ class AuxAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
       audioPipeline: AudioPipeline(androidAudioEffects: [_equalizer]),
       useProxyForRequestHeaders: false, // Bypass just_audio's buggy internal proxy
     );
-    _init();
+    ready = _init(connectInterruptions: player == null && Platform.isAndroid);
   }
+  late final Future<void> ready;
+  final PlaybackResumeStore _resumeStore;
+  late final _interruptions = PlaybackInterruptions(_player);
+  String? _account;
+  IndexedAudioSource? _startedSource;
+  IndexedAudioSource? _continuation;
+  late final AppLifecycleListener _lifecycle;
+  late final Timer _checkpoint;
+  int _session = 0;
+  int _selection = 0;
   ConcatenatingAudioSource _playlist = ConcatenatingAudioSource(
     children: [],
     useLazyPreparation: true,
@@ -53,18 +70,24 @@ class AuxAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
 
   // ── Public streams ────────────────────────────────────────────────
 
-  /// Combined stream of playback position, buffered position, and duration.
-  Stream<PositionData> get positionDataStream =>
-      Rx.combineLatest3<Duration, Duration, Duration?, PositionData>(
+  PositionData get _positionData {
+    final duration = _player.duration ?? Duration.zero;
+    return PositionData(
+      position: _player.position,
+      buffered: _player.bufferedPosition,
+      duration: duration > Duration.zero
+          ? duration
+          : mediaItem.valueOrNull?.duration ?? Duration.zero,
+    );
+  }
+
+  // A paused, unprepared source may not emit duration or buffering events.
+  // Seed the UI immediately and update it on any subsequent player event.
+  Stream<PositionData> get positionDataStream => Rx.merge<Object?>([
         _player.positionStream,
-        _player.bufferedPositionStream,
-        _player.durationStream,
-        (position, buffered, duration) => PositionData(
-          position: position,
-          buffered: buffered,
-          duration: duration ?? Duration.zero,
-        ),
-      );
+        _player.playbackEventStream,
+        mediaItem,
+      ]).map((_) => _positionData).startWith(_positionData);
 
   // ── Initialization ────────────────────────────────────────────────
 
@@ -73,22 +96,163 @@ class AuxAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   late final ProviderSubscription<MusicTaste> _radioTaste;
   void checkpointListening() => _meter.flush();
 
+  Duration _episodePosition(MediaItem item) {
+    final user = _account;
+    if (user == null || _inAuxSession() || item.extras?['sourceId'] != 'podcast') {
+      return Duration.zero;
+    }
+    return _resumeStore.episodePosition(user, item.toTrack());
+  }
+
+  // Save before replacing the queue or seeking to another index. Once the
+  // player changes source, its position belongs to the incoming item.
+  Future<void> _leaveEpisode() async {
+    final item = _startedSource?.tag;
+    if (item is MediaItem && item.extras?['sourceId'] == 'podcast') {
+      await _savePlayback(allowIdle: true);
+    }
+  }
+
+  Future<void> _savePlayback({bool allowIdle = false}) async {
+    final user = _account;
+    final index = _player.currentIndex;
+    final items = queue.value;
+    if (user == null || _inAuxSession() || index == null ||
+        index >= items.length || _startedSource == null ||
+        _startedSource != _player.sequenceState?.currentSource ||
+        (!allowIdle && _player.processingState == ProcessingState.idle)) {
+      return;
+    }
+    // Bound the snapshot even when infinite radio has built a very long queue.
+    final first = math.max(0, index - 20);
+    final last = math.min(items.length, index + 30);
+    final tracks = items.sublist(first, last).map((m) => m.toTrack()).toList();
+    final current = index - first;
+    final duration = _player.duration?.inMilliseconds ?? 0;
+    if (duration > 0) {
+      tracks[current] = tracks[current].copyWith(durationMs: duration);
+    }
+    final position = _player.processingState == ProcessingState.completed
+        ? Duration.zero : _player.position;
+    await _resumeStore.save(user, PlaybackResume(tracks, current, position));
+  }
+
+  Future<void> _restoreAccount(String? user) async {
+    _interruptions.cancelResume();
+    final session = ++_session;
+    _selection++;
+    if (_account != null) unawaited(_savePlayback());
+    _account = user;
+    _startedSource = _continuation = null;
+    _meter.update(null, null);
+    if (queue.value.isNotEmpty) {
+      queue.add([]);
+      mediaItem.add(null);
+      await _player.stop();
+      if (session != _session) return;
+      await _updateQueueWithIndex([], preload: false);
+    }
+    if (user == null) return;
+    final saved = await _resumeStore.read(user);
+    if (saved == null || session != _session || queue.value.isNotEmpty ||
+        _inAuxSession()) {
+      return;
+    }
+    try {
+      // Keep the decoder and network idle until the user presses Play.
+      await _updateQueueWithIndex(
+        saved.tracks.map((t) => t.toMediaItem()).toList(),
+        initialIndex: saved.index,
+        initialPosition: saved.position,
+        preload: false,
+      );
+      if (session != _session) return;
+      _startedSource = _playlist.sequence[saved.index];
+      if (saved.position > Duration.zero) _continuation = _startedSource;
+    } catch (_) {
+      if (session != _session) return;
+      queue.add([]);
+      mediaItem.add(null);
+      debugPrint('Unable to restore saved playback');
+    }
+  }
+
   void _updateListening({bool replay = false}) {
     final source = _player.sequenceState?.currentSource;
     final item = source?.tag;
     final active = _player.playing && _player.processingState == ProcessingState.ready;
     final ended = _player.processingState == ProcessingState.completed ||
         _player.processingState == ProcessingState.idle;
-    _meter.update(_ref.read(authServiceProvider).currentUser?.uid,
-        !ended && item is MediaItem ? item : null, source: source, active: active, replay: replay);
+    final continuing = active && source != null && source == _continuation;
+    if (active) {
+      _continuation = null;
+      if (source != _startedSource || replay) {
+        final previous = _startedSource;
+        _startedSource = source;
+        // Explicit selections reset _startedSource before loading. A change
+        // within the same playlist while playing is a natural advance.
+        final user = _account;
+        if (user != null && previous != null && source != previous &&
+            _playlist.sequence.contains(previous) && !_inAuxSession()) {
+          final finished = previous.tag;
+          if (finished is MediaItem && finished.extras?['sourceId'] == 'podcast') {
+            unawaited(_resumeStore.saveEpisode(user, finished.toTrack(), Duration.zero));
+          }
+          if (item is MediaItem) {
+            final resume = _episodePosition(item);
+            if (resume > Duration.zero) unawaited(_player.seek(resume));
+          }
+        }
+        unawaited(_savePlayback());
+      }
+    }
+    _meter.update(_account, !ended && item is MediaItem ? item : null,
+        source: source, active: active, replay: replay, continuing: continuing);
   }
 
-  Future<void> _init() async {
+  Future<void> _extendRadio(int? index) async {
+    final items = queue.value;
+    if (index == null || index >= items.length || index < items.length - 3 ||
+        _isFetchingUpNext || _inAuxSession()) {
+      return;
+    }
+    final current = items[index];
+    final id = current.extras?['trackId'] as String?;
+    if (id == null || id.startsWith('podcast:') ||
+        current.extras?['sourceId'] == 'podcast') {
+      return;
+    }
+    _isFetchingUpNext = true;
+    try {
+      final playlist = _playlist;
+      final candidates = await _aggregator.relatedMusic(id, current.artist ?? '');
+      if (playlist != _playlist || _inAuxSession()) return;
+      final existing = queue.value.map((i) => i.extras?['trackId']).toSet();
+      final additions = _radioTaste.read().rank(candidates)
+          .where((t) => !existing.contains(t.id))
+          .map((t) => t.toMediaItem()).toList();
+      if (additions.isEmpty) return;
+      queue.add([...queue.value, ...additions]);
+      await playlist.addAll(additions.map(_createAudioSource).toList());
+    } catch (error) {
+      debugPrint('Unable to extend radio: $error');
+    } finally {
+      _isFetchingUpNext = false;
+    }
+  }
+
+  Future<void> _init({required bool connectInterruptions}) async {
+    if (connectInterruptions) await _interruptions.connect();
     // Start the local Dart audio proxy to bypass YouTube 403s safely
     await LocalAudioProxy().start();
     // Radio can extend the queue while Home is closed or playback is backgrounded.
     _radioTaste = _ref.listen(tasteProvider, (_, __) {});
-    _player.playerStateStream.listen((_) => _updateListening());
+    _player.playerStateStream.listen((state) {
+      _updateListening();
+      if (!state.playing || state.processingState == ProcessingState.completed) {
+        unawaited(_savePlayback());
+      }
+    });
     _player.sequenceStateStream.listen((_) => _updateListening());
     _player.positionDiscontinuityStream.listen((event) {
       if (event.reason == PositionDiscontinuityReason.autoAdvance &&
@@ -97,68 +261,32 @@ class AuxAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
         _updateListening(replay: true);
       }
     });
-    _ref.listen(authStateProvider, (_, __) => _updateListening());
 
     // Forward player state → audio_service playbackState
     _player.playbackEventStream.map(_transformEvent).listen((state) {
       playbackState.add(state);
     });
 
-    // Forward player's current index → audio_service mediaItem
-    _player.currentIndexStream.listen((index) async {
-      print('[AudioHandler] currentIndexStream emitted: $index, queue length: ${queue.value.length}');
-      if (index != null && index < queue.value.length) {
-        // Only update mediaItem if we aren't currently overriding it for loading state
-        if (!_isLoadingStream) {
-          print('[AudioHandler] Setting mediaItem to ${queue.value[index].title}');
-          mediaItem.add(queue.value[index]);
-        }
-        
-        // Infinite Radio: Fetch UpNext when approaching end of queue
-        if (index >= queue.value.length - 3 && !_isFetchingUpNext) {
-          final inAux = _inAuxSession();
-          if (!inAux) {
-            _isFetchingUpNext = true;
-            try {
-              final currentTrackId = queue.value[index].extras?['trackId'] as String?;
-              if (currentTrackId != null && !currentTrackId.startsWith('podcast:')) {
-                 final playlist = _playlist;
-                 final candidates = await _aggregator.relatedMusic(
-                   currentTrackId, queue.value[index].artist ?? '',
-                 );
-                 if (playlist != _playlist || _inAuxSession()) return;
-                 final tracks = _radioTaste.read().rank(candidates);
-                 if (tracks.isNotEmpty) {
-                   // Append tracks to the queue, avoiding duplicates if possible
-                   final q = queue.value;
-                   final existingIds = q.map((i) => i.extras?['trackId'] as String?).toSet();
-                   final newTracks = tracks.where((t) => !existingIds.contains(t.id)).toList();
-                   if (newTracks.isNotEmpty) {
-                     final newMediaItems = newTracks.map((t) => t.toMediaItem()).toList();
-                     final currentQ = List<MediaItem>.from(queue.value)..addAll(newMediaItems);
-                     queue.add(currentQ);
-                     
-                     await playlist.addAll(newMediaItems.map(_createAudioSource).toList());
-                     print('[AudioHandler] Infinite Radio: Appended ${newTracks.length} tracks to queue');
-                   }
-                 }
-              }
-            } catch (e) {
-              print('[AudioHandler] Infinite Radio fetch failed: $e');
-            } finally {
-              _isFetchingUpNext = false;
-            }
-          }
-        }
-      } else {
-        print('[AudioHandler] index is null or out of bounds');
+    // Updating the paused mini-player must not start a network request.
+    _player.currentIndexStream.listen((index) {
+      if (index != null && index < queue.value.length && !_isLoadingStream) {
+        mediaItem.add(queue.value[index]);
       }
     });
+    Rx.combineLatest2<int?, ProcessingState, int?>(
+      _player.currentIndexStream,
+      _player.processingStateStream,
+      (index, state) => state == ProcessingState.idle ? null : index,
+    ).distinct().listen(_extendRadio);
 
-    // (Removed processingStateStream listener that calls stop() on completion)
-    // just_audio automatically pauses at the end of the queue. Calling stop() 
-    // sets platformActive to false, which causes 'already exists' exceptions 
-    // when trying to play again.
+    // just_audio can keep its play flag set after the last item ends. Pause
+    // without releasing the decoder or disturbing normal queue advances.
+    _player.processingStateStream.listen((state) {
+      if (state == ProcessingState.completed &&
+          _player.processingState == state && _player.playing) {
+        unawaited(_player.pause());
+      }
+    });
 
     try {
       await _player.setAudioSource(_playlist, preload: false);
@@ -173,7 +301,17 @@ class AuxAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
 
     // Bug Fix #4: Periodic host sync every 5 seconds to correct guest position drift.
     // State-change listeners alone are not enough — guests need fresh position timestamps.
-    Timer.periodic(const Duration(seconds: 5), (_) => _syncToPassTheAux());
+    _checkpoint = Timer.periodic(const Duration(seconds: 5), (_) {
+      _syncToPassTheAux();
+      if (_player.playing && _player.processingState == ProcessingState.ready) {
+        unawaited(_savePlayback());
+      }
+    });
+    _lifecycle = AppLifecycleListener(onStateChange: (state) {
+      if (state == AppLifecycleState.paused || state == AppLifecycleState.detached) {
+        unawaited(_savePlayback());
+      }
+    });
 
     // Listen to PassTheAuxState to mirror Host playback if Sync Mode is on
     final passTheAuxNotifier = _ref.read(passTheAuxProvider.notifier);
@@ -191,7 +329,7 @@ class AuxAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     _ref.listen<PassTheAuxState>(passTheAuxProvider, (previous, next) {
       // Clear the host's queue when they create a new room to ensure a fresh empty queue
       if (next.isHost && next.roomId != null && previous?.roomId == null) {
-        _player.pause();
+        pause();
         updateQueue([]);
       }
 
@@ -208,9 +346,9 @@ class AuxAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
         if (currentTrackId == nextTrackId) {
           if (next.isPlaying != _player.playing) {
             if (next.isPlaying) {
-              _player.play();
+              play();
             } else {
-              _player.pause();
+              pause();
             }
           }
 
@@ -229,6 +367,12 @@ class AuxAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
         }
       }
     });
+    _ref.listen(authStateProvider, (_, next) {
+      next.whenData((user) {
+        if (user?.uid != _account) unawaited(_restoreAccount(user?.uid));
+      });
+    });
+    await _restoreAccount(_ref.read(authStateProvider).valueOrNull?.uid);
   }
 
   String? _currentlyForcingTrackId;
@@ -263,9 +407,9 @@ class AuxAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
       }
 
       if (latestState.isPlaying) {
-        await _player.play();
+        await play();
       } else {
-        await _player.pause();
+        await pause();
       }
     } finally {
       if (_currentlyForcingTrackId == track.id) {
@@ -343,9 +487,7 @@ class AuxAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
       }
     } catch (_) {}
 
-    final mediaItem = track.toMediaItem();
-    await updateQueue([mediaItem]);
-    await _resolveAndPlay(track, index: 0);
+    await _playSelection([track.toMediaItem()], 0);
   }
 
   /// Play a list of tracks starting at [startIndex].
@@ -377,10 +519,31 @@ class AuxAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
       }
     } catch (_) {}
 
-    await _player.pause(); // Pause immediately to prevent auto-skipping silent tracks
-    final items = tracks.map((t) => t.toMediaItem()).toList();
-    await _updateQueueWithIndex(items, initialIndex: startIndex);
-    await _resolveAndPlay(tracks[startIndex], index: startIndex);
+    await _playSelection(tracks.map((t) => t.toMediaItem()).toList(), startIndex);
+  }
+
+  Future<void> _playSelection(List<MediaItem> items, int index) async {
+    if (index < 0 || index >= items.length) return;
+    final selection = ++_selection;
+    final target = items[index];
+    // The notification can still describe the outgoing episode during a skip.
+    final current = _player.sequenceState?.currentSource?.tag;
+    if (target.extras?['sourceId'] == 'podcast' &&
+        current is MediaItem &&
+        current.id == target.id &&
+        current.extras?['albumId'] == target.extras?['albumId'] &&
+        _player.processingState != ProcessingState.completed) {
+      await play();
+      return;
+    }
+    await pause();
+    if (selection != _selection) return;
+    await _leaveEpisode();
+    if (selection != _selection) return;
+    _startedSource = _continuation = null;
+    await _updateQueueWithIndex(items, initialIndex: index,
+        initialPosition: _episodePosition(target));
+    if (selection == _selection && !_interruptions.blocked) await _player.play();
   }
 
   /// Add a track to the end of the queue.
@@ -405,13 +568,27 @@ class AuxAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   }
 
   @override
-  Future<void> play() => _player.play();
+  Future<void> play() async {
+    _interruptions.allowManualPlay();
+    if (_interruptions.blocked) return;
+    if (_player.processingState == ProcessingState.completed) {
+      final selection = _selection;
+      await _player.seek(Duration.zero);
+      if (selection != _selection) return;
+    }
+    if (!_interruptions.blocked) await _player.play();
+  }
 
   @override
-  Future<void> pause() => _player.pause();
+  Future<void> pause() {
+    _interruptions.cancelResume();
+    return _player.pause();
+  }
 
   @override
   Future<void> stop() async {
+    _interruptions.cancelResume();
+    await _savePlayback();
     await _player.stop();
     await super.stop();
   }
@@ -420,57 +597,61 @@ class AuxAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   Future<void> seek(Duration position) async {
     await _player.seek(position);
     _syncToPassTheAux();
+    await _savePlayback(allowIdle: true);
   }
 
   @override
+  Future<void> onTaskRemoved() => _savePlayback();
+
+  @override
   Future<void> skipToNext() async {
-    final q = queue.value;
     final nextIndex = (_player.currentIndex ?? -1) + 1;
-    if (nextIndex < q.length) {
-      if (!_isLoadingStream) {
-        mediaItem.add(q[nextIndex]);
-      }
-      await _player.seek(Duration.zero, index: nextIndex);
-      if (!_player.playing) {
-        await _player.play();
-      }
-    }
+    await skipToQueueItem(nextIndex);
   }
 
   @override
   Future<void> skipToPrevious() async {
-    // If >3s in, restart track; otherwise go to previous
-    if (_player.position.inSeconds > 3) {
-      await _player.seek(Duration.zero);
+    // Returning to another episode must not rewind the current one.
+    final previous = (_player.currentIndex ?? 1) - 1;
+    final podcast = mediaItem.valueOrNull?.extras?['sourceId'] == 'podcast';
+    if (_player.position.inSeconds > 3 && (!podcast || previous < 0)) {
+      await seek(Duration.zero);
       _updateListening(replay: true);
     } else {
-      final prevIndex = (_player.currentIndex ?? 1) - 1;
-      final q = queue.value;
-      if (prevIndex >= 0 && prevIndex < q.length) {
-        if (!_isLoadingStream) {
-          mediaItem.add(q[prevIndex]);
-        }
-        await _player.seek(Duration.zero, index: prevIndex);
-        if (!_player.playing) {
-          await _player.play();
-        }
-      }
+      await skipToQueueItem(previous);
     }
   }
 
   @override
   Future<void> skipToQueueItem(int index) async {
     final q = queue.value;
-    if (index < q.length) {
-      final restarting = index == _player.currentIndex && _player.processingState == ProcessingState.ready;
-      if (!_isLoadingStream) {
-        mediaItem.add(q[index]);
-      }
-      await _player.seek(Duration.zero, index: index);
-      if (restarting) _updateListening(replay: true);
-      if (!_player.playing) {
-        await _player.play();
-      }
+    if (index < 0 || index >= q.length) return;
+    final selection = ++_selection;
+    final target = q[index];
+    final same = index == _player.currentIndex;
+    if (same && _startedSource != null && target.extras?['sourceId'] == 'podcast' &&
+        _player.processingState != ProcessingState.completed) {
+      await play();
+      return;
+    }
+    final restarting = same && _player.processingState == ProcessingState.ready;
+    _interruptions.cancelResume();
+    if (target.extras?['sourceId'] == 'podcast' ||
+        mediaItem.valueOrNull?.extras?['sourceId'] == 'podcast') {
+      await _player.pause();
+      if (selection != _selection) return;
+    }
+    await _leaveEpisode();
+    if (selection != _selection || index >= queue.value.length ||
+        queue.value[index].id != target.id) {
+      return;
+    }
+    _startedSource = _continuation = null;
+    mediaItem.add(target);
+    await _player.seek(_episodePosition(target), index: index);
+    if (restarting) _updateListening(replay: true);
+    if (selection == _selection && !_player.playing && !_interruptions.blocked) {
+      await _player.play();
     }
   }
   @override
@@ -555,8 +736,12 @@ class AuxAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     await _updateQueueWithIndex(queue, initialIndex: 0);
   }
 
-  Future<void> _updateQueueWithIndex(List<MediaItem> queueList, {int initialIndex = 0}) async {
-    this.queue.add(queueList);
+  Future<void> _updateQueueWithIndex(List<MediaItem> queueList, {
+    int initialIndex = 0,
+    Duration? initialPosition,
+    bool preload = true,
+  }) async {
+    queue.add(queueList);
     if (initialIndex < queueList.length) {
       if (!_isLoadingStream) {
         mediaItem.add(queueList[initialIndex]);
@@ -569,7 +754,8 @@ class AuxAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
       children: audioSources,
       useLazyPreparation: true,
     );
-    await _player.setAudioSource(_playlist, initialIndex: initialIndex);
+    await _player.setAudioSource(_playlist, initialIndex: initialIndex,
+        initialPosition: initialPosition, preload: preload);
   }
 
   @override
@@ -588,6 +774,7 @@ class AuxAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
 
   @override
   Future<void> removeQueueItemAt(int index) async {
+    if (index == _player.currentIndex) await _leaveEpisode();
     final q = List<MediaItem>.from(queue.value)..removeAt(index);
     queue.add(q);
     await _playlist.removeAt(index);
@@ -615,12 +802,7 @@ class AuxAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
 
   // ── Private helpers ───────────────────────────────────────────────
 
-  bool _isLoadingStream = false;
-
-  Future<void> _resolveAndPlay(Track track, {required int index}) async {
-    await _player.seek(Duration.zero, index: index);
-    await _player.play();
-  }
+  final bool _isLoadingStream = false;
 
   AudioSource _createAudioSource(MediaItem item) {
     final streamUrl = item.extras?['streamUrl'] as String?;
@@ -696,7 +878,9 @@ class AuxAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   }
 
   PlaybackState _transformEvent(PlaybackEvent event) {
-    final playing = _player.playing;
+    // The completion event can arrive before pause() publishes its update.
+    final playing = _player.playing &&
+        _player.processingState != ProcessingState.completed;
     return PlaybackState(
       controls: [
         MediaControl.skipToPrevious,
@@ -733,6 +917,10 @@ class AuxAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
       };
 
   Future<void> dispose() async {
+    await _interruptions.dispose();
+    _checkpoint.cancel();
+    _lifecycle.dispose();
+    await _savePlayback();
     _radioTaste.close();
     await _player.dispose();
     await _meter.close();

@@ -5,17 +5,19 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../services/audio_handler.dart';
 import '../di/providers.dart';
 import '../providers/library_providers.dart';
+import '../providers/podcast_providers.dart';
 
 // ── AudioHandler init ──────────────────────────────────────────────
 
 /// Initialize and register the AudioHandler with audio_service.
 /// Call once in main() before runApp.
-Future<AuxAudioHandler> initAudioHandler(ProviderContainer ref) {
-  return AudioService.init(
+Future<AuxAudioHandler> initAudioHandler(ProviderContainer ref) async {
+  final handler = await AudioService.init(
     builder: () => AuxAudioHandler(
       ref,
       ref.read(aggregatorProvider),
       ref.read(libraryRepositoryProvider),
+      resumeStore: ref.read(playbackResumeStoreProvider),
     ),
     config: const AudioServiceConfig(
       androidNotificationChannelId: 'com.example.aux_music.channel.audio',
@@ -27,6 +29,8 @@ Future<AuxAudioHandler> initAudioHandler(ProviderContainer ref) {
       notificationColor: Color(0xFFE8541A), // AuxColors.ember
     ),
   );
+  await handler.ready;
+  return handler;
 }
 
 /// Global provider for the AudioHandler instance (initialized in main).
